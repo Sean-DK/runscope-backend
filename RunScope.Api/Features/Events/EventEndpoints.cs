@@ -96,6 +96,21 @@ public static class EventEndpoints
             return Results.Ok(ToDto(ev, ev.Route));
         });
 
+        // GET /api/events/{id}/locations — the full GPS track, oldest first.
+        // Public like the event itself: spectators rebuild splits and replays from it.
+        group.MapGet("/{id:guid}/locations", async (Guid id, RunScopeDbContext db) =>
+        {
+            if (!await db.Events.AnyAsync(e => e.Id == id)) return Results.NotFound();
+
+            var locations = await db.EventLocations
+                .AsNoTracking()
+                .Where(l => l.EventId == id)
+                .OrderBy(l => l.Timestamp)
+                .ToListAsync();
+
+            return Results.Ok(locations.Select(ToLocationDto));
+        });
+
         // GET /api/events/code/{code} — get event by code (spectator manual join)
         group.MapGet("/code/{code}", async (string code, RunScopeDbContext db) =>
         {
