@@ -66,6 +66,7 @@ public class RunScopeDbContext(DbContextOptions<RunScopeDbContext> options)
             e.HasIndex(ev => ev.EventCode).IsUnique();
             e.Property(ev => ev.Status).HasConversion<string>();
             e.Property(ev => ev.CancelReason).HasConversion<string>();
+            e.Property(ev => ev.PaceStrategy).HasConversion<string>().HasMaxLength(16);
             e.HasOne(ev => ev.User)
                 .WithMany(u => u.Events)
                 .HasForeignKey(ev => ev.UserId)

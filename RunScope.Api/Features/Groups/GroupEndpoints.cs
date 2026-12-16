@@ -113,6 +113,7 @@ public static class GroupEndpoints
                 Status = EventStatus.Pending,
                 TargetTimeSeconds = request.TargetTimeSeconds,
                 PrTimeSeconds = request.PrTimeSeconds,
+                PaceStrategy = PaceFor(request.TargetTimeSeconds, request.PaceStrategy),
                 CreatedAt = DateTime.UtcNow,
             };
 
@@ -140,6 +141,7 @@ public static class GroupEndpoints
         endedAt = FormatUtc(ev.EndedAt),
         targetTimeSeconds = ev.TargetTimeSeconds,
         prTimeSeconds = ev.PrTimeSeconds,
+        paceStrategy = ev.PaceStrategy?.ToString(),
         lastLocation = ToLocationDto(ev.Locations.FirstOrDefault()),
         route = ToRouteDto(ev.Route),
     };
@@ -159,4 +161,4 @@ public static class GroupEndpoints
 }
 
 // RouteId: race one of your own routes instead of the host's course
-public record JoinGroupRequest(string EventCode, int? TargetTimeSeconds, int? PrTimeSeconds, Guid? RouteId);
+public record JoinGroupRequest(string EventCode, int? TargetTimeSeconds, int? PrTimeSeconds, Guid? RouteId, PaceStrategy? PaceStrategy = null);

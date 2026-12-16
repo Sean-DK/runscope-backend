@@ -17,6 +17,14 @@ public enum CancelReason
     Other
 }
 
+// How the runner plans to spread their target time over the course
+public enum PaceStrategy
+{
+    Even,
+    Positive,   // faster first half, slower second
+    Negative    // slower first half, faster second
+}
+
 public class Event
 {
     public Guid Id { get; set; }
@@ -36,6 +44,9 @@ public class Event
     public int? TargetTimeSeconds { get; set; }
 
     public int? PrTimeSeconds { get; set; }
+
+    // Only meaningful alongside a target time
+    public PaceStrategy? PaceStrategy { get; set; }
 
     public DateTime CreatedAt { get; set; }
 

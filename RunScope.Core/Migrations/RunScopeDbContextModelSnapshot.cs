@@ -47,6 +47,10 @@ namespace RunScope.Core.Migrations
                     b.Property<Guid?>("GroupId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("PaceStrategy")
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
                     b.Property<int?>("PrTimeSeconds")
                         .HasColumnType("int");
 

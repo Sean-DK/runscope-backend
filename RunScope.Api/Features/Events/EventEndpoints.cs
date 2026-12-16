@@ -42,6 +42,7 @@ public static class EventEndpoints
                 Status = EventStatus.Pending,
                 TargetTimeSeconds = request.TargetTimeSeconds,
                 PrTimeSeconds = request.PrTimeSeconds,
+                PaceStrategy = PaceFor(request.TargetTimeSeconds, request.PaceStrategy),
                 CreatedAt = DateTime.UtcNow,
             };
 
@@ -338,6 +339,10 @@ public static class EventEndpoints
             .ToArray());
     }
 
+    // A strategy without a target has nothing to pace against; a target without one is run even
+    internal static PaceStrategy? PaceFor(int? targetTimeSeconds, PaceStrategy? strategy) =>
+        targetTimeSeconds is > 0 ? strategy ?? PaceStrategy.Even : null;
+
     internal static object ToDto(Event ev, Core.Models.Route route) => new
     {
         id = ev.Id,
@@ -346,6 +351,7 @@ public static class EventEndpoints
         groupId = ev.GroupId,
         targetTimeSeconds = ev.TargetTimeSeconds,
         prTimeSeconds = ev.PrTimeSeconds,
+        paceStrategy = ev.PaceStrategy?.ToString(),
         route = ToRouteDto(route),
         status = ev.Status.ToString(),
         cancelReason = ev.CancelReason?.ToString(),
@@ -398,7 +404,7 @@ public static class EventEndpoints
         DateTime.SpecifyKind(dt, DateTimeKind.Utc).ToString("O");
 }
 
-public record CreateEventRequest(Guid RouteId, int? TargetTimeSeconds, int? PrTimeSeconds, bool? OpenToGroup);
+public record CreateEventRequest(Guid RouteId, int? TargetTimeSeconds, int? PrTimeSeconds, bool? OpenToGroup, PaceStrategy? PaceStrategy = null);
 public record UpdateStatusRequest(
     EventStatus Status,
     DateTime? StartedAt,
