@@ -34,6 +34,9 @@ namespace RunScope.Core.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<double?>("DistanceMeters")
+                        .HasColumnType("float");
+
                     b.Property<DateTime?>("EndedAt")
                         .HasColumnType("datetime2");
 
@@ -47,6 +50,9 @@ namespace RunScope.Core.Migrations
                     b.Property<Guid?>("GroupId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<bool>("IsManual")
+                        .HasColumnType("bit");
+
                     b.Property<string>("PaceStrategy")
                         .HasMaxLength(16)
                         .HasColumnType("nvarchar(16)");
@@ -54,8 +60,14 @@ namespace RunScope.Core.Migrations
                     b.Property<int?>("PrTimeSeconds")
                         .HasColumnType("int");
 
-                    b.Property<Guid>("RouteId")
+                    b.Property<Guid?>("RouteId")
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("SeriesId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("SplitsComputedAt")
+                        .HasColumnType("datetime2");
 
                     b.Property<DateTime?>("StartedAt")
                         .HasColumnType("datetime2");
@@ -78,6 +90,8 @@ namespace RunScope.Core.Migrations
                     b.HasIndex("GroupId");
 
                     b.HasIndex("RouteId");
+
+                    b.HasIndex("SeriesId");
 
                     b.HasIndex("UserId");
 
@@ -116,6 +130,33 @@ namespace RunScope.Core.Migrations
                     b.HasIndex("EventId", "Timestamp");
 
                     b.ToTable("EventLocations");
+                });
+
+            modelBuilder.Entity("RunScope.Core.Models.EventSeries", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "Name");
+
+                    b.ToTable("EventSeries");
                 });
 
             modelBuilder.Entity("RunScope.Core.Models.OneTimeToken", b =>
@@ -271,6 +312,39 @@ namespace RunScope.Core.Migrations
                     b.ToTable("RouteWaypoints");
                 });
 
+            modelBuilder.Entity("RunScope.Core.Models.RunSplit", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<double>("DistanceMeters")
+                        .HasColumnType("float");
+
+                    b.Property<Guid>("EventId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Index")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IsFull")
+                        .HasColumnType("bit");
+
+                    b.Property<double>("Seconds")
+                        .HasColumnType("float");
+
+                    b.Property<string>("Unit")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EventId", "Unit", "Index");
+
+                    b.ToTable("RunSplits");
+                });
+
             modelBuilder.Entity("RunScope.Core.Models.User", b =>
                 {
                     b.Property<Guid>("Id")
@@ -322,6 +396,11 @@ namespace RunScope.Core.Migrations
                     b.HasOne("RunScope.Core.Models.Route", "Route")
                         .WithMany("Events")
                         .HasForeignKey("RouteId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("RunScope.Core.Models.EventSeries", "Series")
+                        .WithMany("Runs")
+                        .HasForeignKey("SeriesId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
@@ -335,6 +414,8 @@ namespace RunScope.Core.Migrations
 
                     b.Navigation("Route");
 
+                    b.Navigation("Series");
+
                     b.Navigation("User");
                 });
 
@@ -347,6 +428,17 @@ namespace RunScope.Core.Migrations
                         .IsRequired();
 
                     b.Navigation("Event");
+                });
+
+            modelBuilder.Entity("RunScope.Core.Models.EventSeries", b =>
+                {
+                    b.HasOne("RunScope.Core.Models.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("RunScope.Core.Models.OneTimeToken", b =>
@@ -404,9 +496,27 @@ namespace RunScope.Core.Migrations
                     b.Navigation("Route");
                 });
 
+            modelBuilder.Entity("RunScope.Core.Models.RunSplit", b =>
+                {
+                    b.HasOne("RunScope.Core.Models.Event", "Event")
+                        .WithMany("Splits")
+                        .HasForeignKey("EventId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Event");
+                });
+
             modelBuilder.Entity("RunScope.Core.Models.Event", b =>
                 {
                     b.Navigation("Locations");
+
+                    b.Navigation("Splits");
+                });
+
+            modelBuilder.Entity("RunScope.Core.Models.EventSeries", b =>
+                {
+                    b.Navigation("Runs");
                 });
 
             modelBuilder.Entity("RunScope.Core.Models.RaceGroup", b =>

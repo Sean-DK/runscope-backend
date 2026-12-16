@@ -25,15 +25,29 @@ public enum PaceStrategy
     Negative    // slower first half, faster second
 }
 
+// One run: a single runner's tracked (or manually added) attempt at an
+// event series. Called an "event" in code for history's sake; the app calls it a run.
 public class Event
 {
     public Guid Id { get; set; }
 
     public Guid UserId { get; set; }
 
-    public Guid RouteId { get; set; }
+    // Null only for runs added by hand, which have no course or GPS track
+    public Guid? RouteId { get; set; }
+
+    public Guid SeriesId { get; set; }
 
     public Guid? GroupId { get; set; }
+
+    // Added after the fact from a watch or chip time, rather than tracked live
+    public bool IsManual { get; set; }
+
+    // Distance of a manual run; tracked runs use their route's
+    public double? DistanceMeters { get; set; }
+
+    // When this run's splits were last saved to RunSplits
+    public DateTime? SplitsComputedAt { get; set; }
 
     public string EventCode { get; set; } = string.Empty;
 
@@ -58,9 +72,13 @@ public class Event
 
     public User User { get; set; } = null!;
 
-    public Route Route { get; set; } = null!;
+    public Route? Route { get; set; }
+
+    public EventSeries Series { get; set; } = null!;
 
     public RaceGroup? Group { get; set; }
 
     public ICollection<EventLocation> Locations { get; set; } = [];
+
+    public ICollection<RunSplit> Splits { get; set; } = [];
 }

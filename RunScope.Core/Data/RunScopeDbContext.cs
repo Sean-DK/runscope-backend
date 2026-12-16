@@ -15,6 +15,8 @@ public class RunScopeDbContext(DbContextOptions<RunScopeDbContext> options)
     public DbSet<OneTimeToken> OneTimeTokens => Set<OneTimeToken>();
     public DbSet<PersonalRecord> PersonalRecords => Set<PersonalRecord>();
     public DbSet<RaceGroup> RaceGroups => Set<RaceGroup>();
+    public DbSet<EventSeries> EventSeries => Set<EventSeries>();
+    public DbSet<RunSplit> RunSplits => Set<RunSplit>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -79,6 +81,34 @@ public class RunScopeDbContext(DbContextOptions<RunScopeDbContext> options)
                 .WithMany(g => g.Events)
                 .HasForeignKey(ev => ev.GroupId)
                 .OnDelete(DeleteBehavior.SetNull);
+            e.HasOne(ev => ev.Series)
+                .WithMany(s => s.Runs)
+                .HasForeignKey(ev => ev.SeriesId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<EventSeries>(e =>
+        {
+            e.HasKey(s => s.Id);
+            e.Property(s => s.Id).ValueGeneratedOnAdd();
+            e.Property(s => s.Name).HasMaxLength(120);
+            e.HasIndex(s => new { s.UserId, s.Name });
+            e.HasOne(s => s.User)
+                .WithMany()
+                .HasForeignKey(s => s.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<RunSplit>(e =>
+        {
+            e.HasKey(s => s.Id);
+            e.Property(s => s.Id).ValueGeneratedOnAdd();
+            e.Property(s => s.Unit).HasConversion<string>().HasMaxLength(16);
+            e.HasIndex(s => new { s.EventId, s.Unit, s.Index });
+            e.HasOne(s => s.Event)
+                .WithMany(ev => ev.Splits)
+                .HasForeignKey(s => s.EventId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<RaceGroup>(e =>

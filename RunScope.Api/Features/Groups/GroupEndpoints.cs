@@ -2,6 +2,7 @@
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using RunScope.Api.Features.Routes;
+using RunScope.Api.Features.Series;
 using RunScope.Api.Hubs;
 using RunScope.Core.Data;
 using RunScope.Core.Models;
@@ -21,9 +22,9 @@ public static class GroupEndpoints
             var events = await db.Events
                 .Where(e => e.GroupId == id)
                 .Include(e => e.User)
-                .Include(e => e.Route)
+                .Include(e => e.Route!)
                     .ThenInclude(r => r.Waypoints)
-                .Include(e => e.Route)
+                .Include(e => e.Route!)
                     .ThenInclude(r => r.Segments)
                 .Include(e => e.Locations.OrderByDescending(l => l.Timestamp).Take(1))
                 .OrderBy(e => e.CreatedAt)
@@ -41,7 +42,7 @@ public static class GroupEndpoints
             {
                 id,
                 hostEventId = host.Id,
-                route = ToRouteDto(host.Route),
+                route = ToRouteDto(host.Route!),
                 runners = events.Select(e => ToRunnerDto(e, e.Id == host.Id)),
             });
         });
@@ -59,17 +60,18 @@ public static class GroupEndpoints
             var code = request.EventCode?.Trim().ToUpperInvariant() ?? string.Empty;
 
             var target = await db.Events
-                .Include(e => e.Route)
+                .Include(e => e.Series)
+                .Include(e => e.Route!)
                     .ThenInclude(r => r.Waypoints)
-                .Include(e => e.Route)
+                .Include(e => e.Route!)
                     .ThenInclude(r => r.Segments)
                 .FirstOrDefaultAsync(e => e.EventCode == code);
 
             if (target is null)
-                return Results.NotFound("Event not found. Check the code and try again.");
+                return Results.NotFound("Run not found. Check the code and try again.");
 
             if (target.GroupId is not { } groupId)
-                return Results.Conflict("This runner hasn't opened their event to other runners.");
+                return Results.Conflict("This runner hasn't opened their run to other runners.");
 
             if (await db.Events.AnyAsync(e => e.GroupId == groupId && e.UserId == userId))
                 return Results.Conflict("You're already part of this group race.");
@@ -99,15 +101,23 @@ public static class GroupEndpoints
             {
                 // Each runner gets their own copy of the course so their event
                 // (and past event history) doesn't depend on someone else's route
-                route = RouteEndpoints.CopyRoute(target.Route, userId.Value);
+                route = RouteEndpoints.CopyRoute(target.Route!, userId.Value);
                 db.Routes.Add(route);
             }
+
+            // The joiner files this run under one of their own events - by
+            // default one named like the host's (e.g. their own "Akron Marathon")
+            var series = await SeriesEndpoints.ResolveSeriesAsync(
+                db, userId.Value, request.SeriesId, request.NewSeriesName, target.Series?.Name ?? route.Name);
+            if (series is null) return Results.NotFound("Event not found.");
 
             var ev = new Event
             {
                 Id = Guid.NewGuid(),
                 UserId = userId.Value,
                 RouteId = route.Id,
+                SeriesId = series.Id,
+                Series = series,
                 GroupId = groupId,
                 EventCode = await GenerateUniqueEventCode(db),
                 Status = EventStatus.Pending,
@@ -143,7 +153,7 @@ public static class GroupEndpoints
         prTimeSeconds = ev.PrTimeSeconds,
         paceStrategy = ev.PaceStrategy?.ToString(),
         lastLocation = ToLocationDto(ev.Locations.FirstOrDefault()),
-        route = ToRouteDto(ev.Route),
+        route = ToRouteDto(ev.Route!),
     };
 
     // Group race pages are public to anyone with a code, so only share
@@ -161,4 +171,11 @@ public static class GroupEndpoints
 }
 
 // RouteId: race one of your own routes instead of the host's course
-public record JoinGroupRequest(string EventCode, int? TargetTimeSeconds, int? PrTimeSeconds, Guid? RouteId, PaceStrategy? PaceStrategy = null);
+public record JoinGroupRequest(
+    string EventCode,
+    int? TargetTimeSeconds,
+    int? PrTimeSeconds,
+    Guid? RouteId,
+    PaceStrategy? PaceStrategy = null,
+    Guid? SeriesId = null,
+    string? NewSeriesName = null);

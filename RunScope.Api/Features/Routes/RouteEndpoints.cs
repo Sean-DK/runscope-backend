@@ -140,12 +140,13 @@ public static class RouteEndpoints
 
             if (route is null) return Results.NotFound();
 
+            var touchedSeries = new List<Guid>();
             if (!force)
             {
                 var hasLinkedEvents = await db.Events.AnyAsync(e => e.RouteId == id);
                 if (hasLinkedEvents)
                     return Results.Conflict(
-                        "This route has past events linked to it and cannot be deleted. " +
+                        "This route has past runs linked to it and cannot be deleted. " +
                         "You can still edit the route.");
             }
             else
@@ -155,6 +156,7 @@ public static class RouteEndpoints
                     .Where(e => e.RouteId == id)
                     .ToListAsync();
                 db.Events.RemoveRange(linkedEvents);
+                touchedSeries = linkedEvents.Select(e => e.SeriesId).Distinct().ToList();
             }
 
             db.Routes.Remove(route);
@@ -166,8 +168,14 @@ public static class RouteEndpoints
             catch (DbUpdateException)
             {
                 return Results.Conflict(
-                    "This route could not be deleted because it has linked events.");
+                    "This route could not be deleted because it has linked runs.");
             }
+
+            // Events whose only runs were on this route have nothing left in them
+            if (touchedSeries.Count > 0)
+                await db.EventSeries
+                    .Where(s => touchedSeries.Contains(s.Id) && !s.Runs.Any())
+                    .ExecuteDeleteAsync();
 
             return Results.NoContent();
         });

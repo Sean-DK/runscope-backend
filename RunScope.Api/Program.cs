@@ -6,6 +6,7 @@ using RunScope.Api.Features.Auth;
 using RunScope.Api.Features.Events;
 using RunScope.Api.Features.Groups;
 using RunScope.Api.Features.Routes;
+using RunScope.Api.Features.Series;
 using RunScope.Api.Features.Users;
 using RunScope.Api.Hubs;
 using RunScope.Core.Data;
@@ -181,6 +182,7 @@ app.MapRouteEndpoints();
 app.MapEventEndpoints();
 app.MapUserEndpoints();
 app.MapGroupEndpoints();
+app.MapSeriesEndpoints();
 
 // SignalR hub
 app.MapHub<SpectatorHub>("/hubs/spectator");
