@@ -124,13 +124,16 @@ public static class EventEndpoints
         // GET /api/events/{id}/records — the fastest full split in any earlier run
         // of the same event, per unit. A split faster than this is gold. Public,
         // like the run itself, so spectators can see golds as they happen.
+        // Also carries the stretches of this run marked as bad data, whose
+        // splits can't be gold either.
         group.MapGet("/{id:guid}/records", async (Guid id, RunScopeDbContext db) =>
         {
             var ev = await db.Events.FirstOrDefaultAsync(e => e.Id == id);
             if (ev is null) return Results.NotFound();
 
             var (mile, km) = await RunSplitStore.RecordsBeforeAsync(db, ev);
-            return Results.Ok(new { mile, kilometer = km });
+            var flags = await SeriesEndpoints.FlagsForAsync(db, ev.Id);
+            return Results.Ok(new { mile, kilometer = km, flags });
         });
 
         // GET /api/events/code/{code} — get event by code (spectator manual join)
@@ -354,7 +357,8 @@ public static class EventEndpoints
     internal static async Task<string> GenerateUniqueEventCode(RunScopeDbContext db)
     {
         var eventCode = GenerateEventCode();
-        while (await db.Events.AnyAsync(e => e.EventCode == eventCode))
+        // Deleted runs keep their codes, so they're checked too
+        while (await db.Events.IgnoreQueryFilters().AnyAsync(e => e.EventCode == eventCode))
             eventCode = GenerateEventCode();
         return eventCode;
     }

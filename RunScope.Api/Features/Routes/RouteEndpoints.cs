@@ -159,6 +159,11 @@ public static class RouteEndpoints
                 touchedSeries = linkedEvents.Select(e => e.SeriesId).Distinct().ToList();
             }
 
+            // Deleted runs on this route let go of it, so they don't hold it up
+            await db.Events.IgnoreQueryFilters()
+                .Where(e => e.RouteId == id && e.DeletedAt != null)
+                .ExecuteUpdateAsync(u => u.SetProperty(e => e.RouteId, (Guid?)null));
+
             db.Routes.Remove(route);
 
             try
@@ -175,7 +180,7 @@ public static class RouteEndpoints
             if (touchedSeries.Count > 0)
                 await db.EventSeries
                     .Where(s => touchedSeries.Contains(s.Id) && !s.Runs.Any())
-                    .ExecuteDeleteAsync();
+                    .ExecuteUpdateAsync(u => u.SetProperty(s => s.DeletedAt, DateTime.UtcNow));
 
             return Results.NoContent();
         });

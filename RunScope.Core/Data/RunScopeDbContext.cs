@@ -17,6 +17,7 @@ public class RunScopeDbContext(DbContextOptions<RunScopeDbContext> options)
     public DbSet<RaceGroup> RaceGroups => Set<RaceGroup>();
     public DbSet<EventSeries> EventSeries => Set<EventSeries>();
     public DbSet<RunSplit> RunSplits => Set<RunSplit>();
+    public DbSet<SplitFlag> SplitFlags => Set<SplitFlag>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -85,6 +86,8 @@ public class RunScopeDbContext(DbContextOptions<RunScopeDbContext> options)
                 .WithMany(s => s.Runs)
                 .HasForeignKey(ev => ev.SeriesId)
                 .OnDelete(DeleteBehavior.Restrict);
+            // Deleted runs drop out of every query; IgnoreQueryFilters() to reach them
+            e.HasQueryFilter(ev => ev.DeletedAt == null);
         });
 
         modelBuilder.Entity<EventSeries>(e =>
@@ -93,6 +96,7 @@ public class RunScopeDbContext(DbContextOptions<RunScopeDbContext> options)
             e.Property(s => s.Id).ValueGeneratedOnAdd();
             e.Property(s => s.Name).HasMaxLength(120);
             e.HasIndex(s => new { s.UserId, s.Name });
+            e.HasQueryFilter(s => s.DeletedAt == null);
             e.HasOne(s => s.User)
                 .WithMany()
                 .HasForeignKey(s => s.UserId)
@@ -108,6 +112,17 @@ public class RunScopeDbContext(DbContextOptions<RunScopeDbContext> options)
             e.HasOne(s => s.Event)
                 .WithMany(ev => ev.Splits)
                 .HasForeignKey(s => s.EventId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<SplitFlag>(e =>
+        {
+            e.HasKey(f => f.Id);
+            e.Property(f => f.Id).ValueGeneratedOnAdd();
+            e.HasIndex(f => f.EventId);
+            e.HasOne(f => f.Event)
+                .WithMany(ev => ev.SplitFlags)
+                .HasForeignKey(f => f.EventId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
 

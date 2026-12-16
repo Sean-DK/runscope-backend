@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.Google;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using RunScope.Api.Features.Auth;
 using RunScope.Api.Features.Events;
 using RunScope.Api.Features.Groups;
@@ -32,7 +33,10 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
 
 // Database
 builder.Services.AddDbContext<RunScopeDbContext>(options =>
-    options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
+    options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection"))
+        // Locations and splits of a deleted run are only ever reached through
+        // the run itself, so the soft-delete filter on runs is all that's needed
+        .ConfigureWarnings(w => w.Ignore(CoreEventId.PossibleIncorrectRequiredNavigationWithQueryFilterInteractionWarning)));
 
 // Auth
 builder.Services.AddAuthentication(options =>

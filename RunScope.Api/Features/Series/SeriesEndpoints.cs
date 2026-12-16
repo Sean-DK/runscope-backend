@@ -64,8 +64,7 @@ public static class SeriesEndpoints
                 .ToListAsync();
 
             await RunSplitStore.EnsureAsync(db, runs.Select(r => r.Id));
-            var runIds = runs.Select(r => r.Id).ToList();
-            var full = db.RunSplits.Where(s => runIds.Contains(s.EventId) && s.IsFull);
+            var (fastestMile, fastestKm) = await RunSplitStore.FastestSplitsAsync(db, runs.Select(r => r.Id).ToList());
 
             return Results.Ok(new
             {
@@ -74,8 +73,8 @@ public static class SeriesEndpoints
                 bestSeconds = runs.Select(r => FinishSeconds(ToRow(r))).Where(t => t is not null).Min(),
                 fastestSplit = new
                 {
-                    mile = await full.Where(s => s.Unit == SplitUnit.Mile).MinAsync(s => (double?)s.Seconds),
-                    kilometer = await full.Where(s => s.Unit == SplitUnit.Kilometer).MinAsync(s => (double?)s.Seconds),
+                    mile = fastestMile,
+                    kilometer = fastestKm,
                 },
                 runs = runs
                     .OrderByDescending(r => r.StartedAt ?? r.CreatedAt)
@@ -129,7 +128,7 @@ public static class SeriesEndpoints
             return Results.Ok(new { id = series.Id, name = series.Name });
         });
 
-        // DELETE /api/series/{id} — only once it has no runs left
+        // DELETE /api/series/{id} — soft-deletes the event and every run in it
         group.MapDelete("/{id:guid}", async (Guid id, HttpContext ctx, RunScopeDbContext db) =>
         {
             var userId = GetUserId(ctx);
@@ -138,10 +137,13 @@ public static class SeriesEndpoints
             var series = await db.EventSeries.FirstOrDefaultAsync(s => s.Id == id && s.UserId == userId);
             if (series is null) return Results.NotFound();
 
-            if (await db.Events.AnyAsync(e => e.SeriesId == id))
-                return Results.Conflict("Move or delete this event's runs first.");
+            if (await db.Events.AnyAsync(e => e.SeriesId == id && !RunSplitStore.DoneStatuses.Contains(e.Status)))
+                return Results.Conflict("One of this event's runs is still going. End it before deleting the event.");
 
-            db.EventSeries.Remove(series);
+            // One timestamp for the lot, so they could be brought back together
+            var now = DateTime.UtcNow;
+            await db.Events.Where(e => e.SeriesId == id).ExecuteUpdateAsync(u => u.SetProperty(e => e.DeletedAt, now));
+            series.DeletedAt = now;
             await db.SaveChangesAsync();
             return Results.NoContent();
         });
@@ -241,19 +243,62 @@ public static class SeriesEndpoints
             });
         });
 
-        // DELETE /api/series/runs/{id} — remove a manually added run
-        group.MapDelete("/runs/{id:guid}", async (Guid id, HttpContext ctx, RunScopeDbContext db) =>
+        // DELETE /api/events/{id} — soft-deletes a finished run, tracked or added by hand
+        app.MapDelete("/api/events/{id:guid}", async (Guid id, HttpContext ctx, RunScopeDbContext db) =>
         {
             var userId = GetUserId(ctx);
             if (userId is null) return Results.Unauthorized();
 
-            var ev = await db.Events.FirstOrDefaultAsync(e => e.Id == id && e.UserId == userId && e.IsManual);
+            var ev = await db.Events.FirstOrDefaultAsync(e => e.Id == id && e.UserId == userId);
             if (ev is null) return Results.NotFound();
+            if (!RunSplitStore.DoneStatuses.Contains(ev.Status))
+                return Results.Conflict("This run is still going. End it before deleting it.");
 
-            db.Events.Remove(ev);
+            ev.DeletedAt = DateTime.UtcNow;
             await db.SaveChangesAsync();
             return Results.NoContent();
-        });
+        }).RequireAuthorization();
+
+        // POST /api/events/{id}/split-flags — mark a stretch of a run as bad data
+        // (e.g. GPS drift) so splits through it don't count toward gold splits
+        app.MapPost("/api/events/{id:guid}/split-flags", async (Guid id, [FromBody] SplitFlagRequest request, HttpContext ctx, RunScopeDbContext db) =>
+        {
+            var userId = GetUserId(ctx);
+            if (userId is null) return Results.Unauthorized();
+
+            var ev = await db.Events.FirstOrDefaultAsync(e => e.Id == id && e.UserId == userId);
+            if (ev is null) return Results.NotFound();
+            if (!RunSplitStore.DoneStatuses.Contains(ev.Status))
+                return Results.Conflict("Splits can be marked once the run is over.");
+            if (request.StartMeters < 0 || request.EndMeters <= request.StartMeters)
+                return Results.BadRequest("That isn't a valid stretch of the run.");
+
+            db.SplitFlags.Add(new SplitFlag
+            {
+                Id = Guid.NewGuid(),
+                EventId = id,
+                StartMeters = request.StartMeters,
+                EndMeters = request.EndMeters,
+                CreatedAt = DateTime.UtcNow,
+            });
+            await db.SaveChangesAsync();
+            return Results.Ok(new { flags = await FlagsForAsync(db, id) });
+        }).RequireAuthorization();
+
+        // DELETE /api/events/{id}/split-flags?startMeters=&endMeters= — count a
+        // split again: clears every marked stretch it runs through
+        app.MapDelete("/api/events/{id:guid}/split-flags", async (Guid id, double startMeters, double endMeters, HttpContext ctx, RunScopeDbContext db) =>
+        {
+            var userId = GetUserId(ctx);
+            if (userId is null) return Results.Unauthorized();
+
+            if (!await db.Events.AnyAsync(e => e.Id == id && e.UserId == userId)) return Results.NotFound();
+
+            var flags = await db.SplitFlags.Where(f => f.EventId == id).ToListAsync();
+            db.SplitFlags.RemoveRange(flags.Where(f => RunSplitStore.IsFlagged(startMeters, endMeters, [f])));
+            await db.SaveChangesAsync();
+            return Results.Ok(new { flags = await FlagsForAsync(db, id) });
+        }).RequireAuthorization();
 
         // PATCH /api/events/{id}/series — file a run under a different event.
         // An event left with no runs is tidied away.
@@ -277,13 +322,21 @@ public static class SeriesEndpoints
             await db.SaveChangesAsync();
 
             if (oldSeriesId != series.Id && !await db.Events.AnyAsync(e => e.SeriesId == oldSeriesId))
-                await db.EventSeries.Where(s => s.Id == oldSeriesId).ExecuteDeleteAsync();
+                await db.EventSeries.Where(s => s.Id == oldSeriesId)
+                    .ExecuteUpdateAsync(u => u.SetProperty(s => s.DeletedAt, DateTime.UtcNow));
 
             return Results.Ok(new { seriesId = series.Id, seriesName = series.Name });
         }).RequireAuthorization();
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
+
+    internal static async Task<List<SplitFlagDto>> FlagsForAsync(RunScopeDbContext db, Guid eventId) =>
+        await db.SplitFlags
+            .Where(f => f.EventId == eventId)
+            .OrderBy(f => f.StartMeters)
+            .Select(f => new SplitFlagDto(f.StartMeters, f.EndMeters))
+            .ToListAsync();
 
     // The event a run goes under: one of theirs by id, or by name - reusing an
     // event they already have with that name rather than making a duplicate.
@@ -338,6 +391,10 @@ public static class SeriesEndpoints
 public record SeriesNameRequest(string? Name);
 
 public record MoveRunRequest(Guid? SeriesId, string? NewSeriesName);
+
+public record SplitFlagRequest(double StartMeters, double EndMeters);
+
+public record SplitFlagDto(double StartMeters, double EndMeters);
 
 public record AddRunRequest(
     DateTime Date,

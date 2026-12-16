@@ -15,6 +15,9 @@ public class EventSeries
 
     public DateTime UpdatedAt { get; set; }
 
+    // Soft delete: hidden everywhere, kept so it could be restored later
+    public DateTime? DeletedAt { get; set; }
+
     public User User { get; set; } = null!;
 
     public ICollection<Event> Runs { get; set; } = [];

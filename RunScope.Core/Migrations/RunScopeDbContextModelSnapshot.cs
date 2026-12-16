@@ -34,6 +34,9 @@ namespace RunScope.Core.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("datetime2");
+
                     b.Property<double?>("DistanceMeters")
                         .HasColumnType("float");
 
@@ -139,6 +142,9 @@ namespace RunScope.Core.Migrations
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("DeletedAt")
                         .HasColumnType("datetime2");
 
                     b.Property<string>("Name")
@@ -345,6 +351,31 @@ namespace RunScope.Core.Migrations
                     b.ToTable("RunSplits");
                 });
 
+            modelBuilder.Entity("RunScope.Core.Models.SplitFlag", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<double>("EndMeters")
+                        .HasColumnType("float");
+
+                    b.Property<Guid>("EventId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<double>("StartMeters")
+                        .HasColumnType("float");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EventId");
+
+                    b.ToTable("SplitFlags");
+                });
+
             modelBuilder.Entity("RunScope.Core.Models.User", b =>
                 {
                     b.Property<Guid>("Id")
@@ -507,9 +538,22 @@ namespace RunScope.Core.Migrations
                     b.Navigation("Event");
                 });
 
+            modelBuilder.Entity("RunScope.Core.Models.SplitFlag", b =>
+                {
+                    b.HasOne("RunScope.Core.Models.Event", "Event")
+                        .WithMany("SplitFlags")
+                        .HasForeignKey("EventId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Event");
+                });
+
             modelBuilder.Entity("RunScope.Core.Models.Event", b =>
                 {
                     b.Navigation("Locations");
+
+                    b.Navigation("SplitFlags");
 
                     b.Navigation("Splits");
                 });

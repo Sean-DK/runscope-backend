@@ -157,10 +157,43 @@ public static class RunSplitStore
 
         if (priorIds.Count == 0) return (null, null);
         await EnsureAsync(db, priorIds);
-
-        var full = db.RunSplits.Where(s => priorIds.Contains(s.EventId) && s.IsFull);
-        var mile = await full.Where(s => s.Unit == SplitUnit.Mile).MinAsync(s => (double?)s.Seconds);
-        var km = await full.Where(s => s.Unit == SplitUnit.Kilometer).MinAsync(s => (double?)s.Seconds);
-        return (mile, km);
+        return await FastestSplitsAsync(db, priorIds);
     }
+
+    // The fastest full split across these runs, per unit, leaving out any
+    // split that runs through a stretch the runner marked as bad data
+    public static async Task<(double? Mile, double? Kilometer)> FastestSplitsAsync(RunScopeDbContext db, IReadOnlyCollection<Guid> runIds)
+    {
+        if (runIds.Count == 0) return (null, null);
+
+        var splits = await db.RunSplits
+            .AsNoTracking()
+            .Where(s => runIds.Contains(s.EventId) && s.IsFull)
+            .Select(s => new { s.EventId, s.Unit, s.Index, s.DistanceMeters, s.Seconds })
+            .ToListAsync();
+        var flags = (await db.SplitFlags
+            .AsNoTracking()
+            .Where(f => runIds.Contains(f.EventId))
+            .ToListAsync())
+            .ToLookup(f => f.EventId);
+
+        double? Fastest(SplitUnit unit) => splits
+            .Where(s => s.Unit == unit)
+            .Where(s =>
+            {
+                var start = (s.Index - 1) * MetersPer(unit);
+                return !IsFlagged(start, start + s.DistanceMeters, flags[s.EventId]);
+            })
+            .Select(s => (double?)s.Seconds)
+            .Min();
+
+        return (Fastest(SplitUnit.Mile), Fastest(SplitUnit.Kilometer));
+    }
+
+    public static double MetersPer(SplitUnit unit) => unit == SplitUnit.Mile ? Mile : Kilometer;
+
+    // A split counts as flagged if it shares any real ground with a marked stretch.
+    // The meter of slack keeps a stretch from catching the splits either side of it.
+    public static bool IsFlagged(double start, double end, IEnumerable<SplitFlag> flags) =>
+        flags.Any(f => f.StartMeters < end - 1 && f.EndMeters > start + 1);
 }

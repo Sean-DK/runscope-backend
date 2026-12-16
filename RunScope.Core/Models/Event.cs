@@ -49,6 +49,9 @@ public class Event
     // When this run's splits were last saved to RunSplits
     public DateTime? SplitsComputedAt { get; set; }
 
+    // Soft delete: hidden everywhere, kept so it could be restored later
+    public DateTime? DeletedAt { get; set; }
+
     public string EventCode { get; set; } = string.Empty;
 
     public EventStatus Status { get; set; } = EventStatus.Pending;
@@ -81,4 +84,6 @@ public class Event
     public ICollection<EventLocation> Locations { get; set; } = [];
 
     public ICollection<RunSplit> Splits { get; set; } = [];
+
+    public ICollection<SplitFlag> SplitFlags { get; set; } = [];
 }
