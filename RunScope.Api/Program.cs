@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using RunScope.Api.Features.Auth;
 using RunScope.Api.Features.Events;
+using RunScope.Api.Features.Groups;
 using RunScope.Api.Features.Routes;
 using RunScope.Api.Features.Users;
 using RunScope.Api.Hubs;
@@ -13,11 +14,6 @@ using System.Security.Claims;
 using System.Text.Json.Serialization;
 
 var builder = WebApplication.CreateBuilder(args);
-
-builder.Services.ConfigureHttpJsonOptions(options =>
-{
-    options.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
-});
 
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
@@ -167,8 +163,6 @@ builder.Services.AddCors(options =>
 // OpenAPI
 builder.Services.AddOpenApi();
 
-builder.Services.AddHttpClient();
-
 var app = builder.Build();
 
 if (app.Environment.IsDevelopment())
@@ -186,7 +180,7 @@ app.MapAuthEndpoints();
 app.MapRouteEndpoints();
 app.MapEventEndpoints();
 app.MapUserEndpoints();
-app.MapDebugEndpoints();
+app.MapGroupEndpoints();
 
 // SignalR hub
 app.MapHub<SpectatorHub>("/hubs/spectator");

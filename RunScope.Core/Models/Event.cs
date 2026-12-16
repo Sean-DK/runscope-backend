@@ -25,6 +25,8 @@ public class Event
 
     public Guid RouteId { get; set; }
 
+    public Guid? GroupId { get; set; }
+
     public string EventCode { get; set; } = string.Empty;
 
     public EventStatus Status { get; set; } = EventStatus.Pending;
@@ -46,6 +48,8 @@ public class Event
     public User User { get; set; } = null!;
 
     public Route Route { get; set; } = null!;
+
+    public RaceGroup? Group { get; set; }
 
     public ICollection<EventLocation> Locations { get; set; } = [];
 }

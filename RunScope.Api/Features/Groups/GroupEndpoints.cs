@@ -1,0 +1,144 @@
+﻿using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.EntityFrameworkCore;
+using RunScope.Api.Features.Routes;
+using RunScope.Api.Hubs;
+using RunScope.Core.Data;
+using RunScope.Core.Models;
+using static RunScope.Api.Features.Events.EventEndpoints;
+
+namespace RunScope.Api.Features.Groups;
+
+public static class GroupEndpoints
+{
+    public static void MapGroupEndpoints(this WebApplication app)
+    {
+        var group = app.MapGroup("/api/groups");
+
+        // GET /api/groups/{id} — everything a spectator needs to watch a group race
+        group.MapGet("/{id:guid}", async (Guid id, RunScopeDbContext db) =>
+        {
+            var events = await db.Events
+                .Where(e => e.GroupId == id)
+                .Include(e => e.User)
+                .Include(e => e.Locations.OrderByDescending(l => l.Timestamp).Take(1))
+                .OrderBy(e => e.CreatedAt)
+                .ToListAsync();
+
+            if (events.Count == 0) return Results.NotFound();
+
+            // The runner who opened the group is the host - everyone else
+            // races on a copy of their route, so theirs is the one we draw
+            var host = events[0];
+            var route = await db.Routes
+                .Include(r => r.Waypoints)
+                .Include(r => r.Segments)
+                .FirstAsync(r => r.Id == host.RouteId);
+
+            return Results.Ok(new
+            {
+                id,
+                hostEventId = host.Id,
+                route = ToRouteDto(route),
+                runners = events.Select(e => ToRunnerDto(e, e.Id == host.Id)),
+            });
+        });
+
+        // POST /api/groups/join — join another runner's group race using their event code
+        group.MapPost("/join", async (
+            [FromBody] JoinGroupRequest request,
+            HttpContext ctx,
+            RunScopeDbContext db,
+            IHubContext<SpectatorHub> hub) =>
+        {
+            var userId = GetUserId(ctx);
+            if (userId is null) return Results.Unauthorized();
+
+            var code = request.EventCode?.Trim().ToUpperInvariant() ?? string.Empty;
+
+            var target = await db.Events
+                .Include(e => e.Route)
+                    .ThenInclude(r => r.Waypoints)
+                .Include(e => e.Route)
+                    .ThenInclude(r => r.Segments)
+                .FirstOrDefaultAsync(e => e.EventCode == code);
+
+            if (target is null)
+                return Results.NotFound("Event not found. Check the code and try again.");
+
+            if (target.GroupId is not { } groupId)
+                return Results.Conflict("This runner hasn't opened their event to other runners.");
+
+            if (await db.Events.AnyAsync(e => e.GroupId == groupId && e.UserId == userId))
+                return Results.Conflict("You're already part of this group race.");
+
+            // Only joinable while someone in the group is still out on the course
+            var isOpen = await db.Events.AnyAsync(e =>
+                e.GroupId == groupId &&
+                (e.Status == EventStatus.Pending || e.Status == EventStatus.Active));
+            if (!isOpen)
+                return Results.Conflict("This group race has already wrapped up.");
+
+            if (await HasOngoingEvent(db, userId.Value))
+                return Results.Conflict(OngoingEventMessage);
+
+            // Each runner gets their own copy of the course so their event
+            // (and past event history) doesn't depend on someone else's route
+            var route = RouteEndpoints.CopyRoute(target.Route, userId.Value);
+            db.Routes.Add(route);
+
+            var ev = new Event
+            {
+                Id = Guid.NewGuid(),
+                UserId = userId.Value,
+                RouteId = route.Id,
+                GroupId = groupId,
+                EventCode = await GenerateUniqueEventCode(db),
+                Status = EventStatus.Pending,
+                TargetTimeSeconds = request.TargetTimeSeconds,
+                PrTimeSeconds = request.PrTimeSeconds,
+                CreatedAt = DateTime.UtcNow,
+            };
+
+            db.Events.Add(ev);
+            await db.SaveChangesAsync();
+
+            await hub.Clients
+                .Group(SpectatorGroups.ForRaceGroup(groupId))
+                .SendAsync("RunnerJoined", new { eventId = ev.Id });
+
+            return Results.Created($"/api/events/{ev.Id}", ToDto(ev, route));
+        }).RequireAuthorization();
+    }
+
+    private static object ToRunnerDto(Event ev, bool isHost) => new
+    {
+        eventId = ev.Id,
+        runnerName = ShortName(ev.User.Name),
+        isHost,
+        status = ev.Status.ToString(),
+        cancelReason = ev.CancelReason?.ToString(),
+        createdAt = FormatUtc(ev.CreatedAt),
+        startedAt = FormatUtc(ev.StartedAt),
+        finishedAt = FormatUtc(ev.FinishedAt),
+        endedAt = FormatUtc(ev.EndedAt),
+        targetTimeSeconds = ev.TargetTimeSeconds,
+        prTimeSeconds = ev.PrTimeSeconds,
+        lastLocation = ToLocationDto(ev.Locations.FirstOrDefault()),
+    };
+
+    // Group race pages are public to anyone with a code, so only share
+    // a first name and last initial - e.g. "Jordan Smith" -> "Jordan S."
+    private static string ShortName(string name)
+    {
+        var parts = name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length switch
+        {
+            0 => "Runner",
+            1 => parts[0],
+            _ => $"{parts[0]} {char.ToUpperInvariant(parts[^1][0])}.",
+        };
+    }
+}
+
+public record JoinGroupRequest(string EventCode, int? TargetTimeSeconds, int? PrTimeSeconds);
