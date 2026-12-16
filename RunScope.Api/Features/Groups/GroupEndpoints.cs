@@ -21,25 +21,27 @@ public static class GroupEndpoints
             var events = await db.Events
                 .Where(e => e.GroupId == id)
                 .Include(e => e.User)
+                .Include(e => e.Route)
+                    .ThenInclude(r => r.Waypoints)
+                .Include(e => e.Route)
+                    .ThenInclude(r => r.Segments)
                 .Include(e => e.Locations.OrderByDescending(l => l.Timestamp).Take(1))
                 .OrderBy(e => e.CreatedAt)
+                .AsSplitQuery()
                 .ToListAsync();
 
             if (events.Count == 0) return Results.NotFound();
 
-            // The runner who opened the group is the host - everyone else
-            // races on a copy of their route, so theirs is the one we draw
+            // The runner who opened the group is the host. Runners can race the
+            // host's course or their own (e.g. a 10K alongside a half marathon),
+            // so each runner carries their own route.
             var host = events[0];
-            var route = await db.Routes
-                .Include(r => r.Waypoints)
-                .Include(r => r.Segments)
-                .FirstAsync(r => r.Id == host.RouteId);
 
             return Results.Ok(new
             {
                 id,
                 hostEventId = host.Id,
-                route = ToRouteDto(route),
+                route = ToRouteDto(host.Route),
                 runners = events.Select(e => ToRunnerDto(e, e.Id == host.Id)),
             });
         });
@@ -82,10 +84,24 @@ public static class GroupEndpoints
             if (await HasOngoingEvent(db, userId.Value))
                 return Results.Conflict(OngoingEventMessage);
 
-            // Each runner gets their own copy of the course so their event
-            // (and past event history) doesn't depend on someone else's route
-            var route = RouteEndpoints.CopyRoute(target.Route, userId.Value);
-            db.Routes.Add(route);
+            RunScope.Core.Models.Route route;
+            if (request.RouteId is { } ownRouteId)
+            {
+                // Racing a different distance on the day - one of their own routes
+                var own = await db.Routes
+                    .Include(r => r.Waypoints)
+                    .Include(r => r.Segments)
+                    .FirstOrDefaultAsync(r => r.Id == ownRouteId && r.UserId == userId);
+                if (own is null) return Results.NotFound("Route not found.");
+                route = own;
+            }
+            else
+            {
+                // Each runner gets their own copy of the course so their event
+                // (and past event history) doesn't depend on someone else's route
+                route = RouteEndpoints.CopyRoute(target.Route, userId.Value);
+                db.Routes.Add(route);
+            }
 
             var ev = new Event
             {
@@ -125,6 +141,7 @@ public static class GroupEndpoints
         targetTimeSeconds = ev.TargetTimeSeconds,
         prTimeSeconds = ev.PrTimeSeconds,
         lastLocation = ToLocationDto(ev.Locations.FirstOrDefault()),
+        route = ToRouteDto(ev.Route),
     };
 
     // Group race pages are public to anyone with a code, so only share
@@ -141,4 +158,5 @@ public static class GroupEndpoints
     }
 }
 
-public record JoinGroupRequest(string EventCode, int? TargetTimeSeconds, int? PrTimeSeconds);
+// RouteId: race one of your own routes instead of the host's course
+public record JoinGroupRequest(string EventCode, int? TargetTimeSeconds, int? PrTimeSeconds, Guid? RouteId);
