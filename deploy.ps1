@@ -10,6 +10,7 @@ $STATIC_DIR  = "/var/www/runscope"
 function Assert-Success {
     param([string]$Step)
     if ($LASTEXITCODE -ne 0) {
+        Pop-Location
         throw "❌ Step failed: $Step (exit code $LASTEXITCODE)"
     }
 }

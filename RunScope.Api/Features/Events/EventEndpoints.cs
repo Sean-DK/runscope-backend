@@ -121,9 +121,7 @@ public static class EventEndpoints
             var events = await db.Events
                 .Where(e =>
                     e.UserId == userId &&
-                    (e.Status == EventStatus.Finished ||
-                     e.Status == EventStatus.Ended ||
-                     e.Status == EventStatus.Cancelled))
+                    (e.Status == EventStatus.Finished || e.Status == EventStatus.Ended))
                 .Include(e => e.Route)
                 .Include(e => e.Locations.OrderByDescending(l => l.Timestamp).Take(1))
                 .OrderByDescending(e => e.CreatedAt)
@@ -147,9 +145,7 @@ public static class EventEndpoints
                 .FirstOrDefaultAsync(e =>
                     e.Id == id &&
                     e.UserId == userId &&
-                    (e.Status == EventStatus.Finished ||
-                     e.Status == EventStatus.Ended ||
-                     e.Status == EventStatus.Cancelled));
+                    (e.Status == EventStatus.Finished || e.Status == EventStatus.Ended));
 
             return ev is null ? Results.NotFound() : Results.Ok(ToDto(ev, ev.Route));
         }).RequireAuthorization();
