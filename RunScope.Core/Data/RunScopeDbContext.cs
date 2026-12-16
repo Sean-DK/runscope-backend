@@ -14,6 +14,7 @@ public class RunScopeDbContext(DbContextOptions<RunScopeDbContext> options)
     public DbSet<EventLocation> EventLocations => Set<EventLocation>();
     public DbSet<OneTimeToken> OneTimeTokens => Set<OneTimeToken>();
     public DbSet<PersonalRecord> PersonalRecords => Set<PersonalRecord>();
+    public DbSet<RaceGroup> RaceGroups => Set<RaceGroup>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -73,6 +74,16 @@ public class RunScopeDbContext(DbContextOptions<RunScopeDbContext> options)
                 .WithMany(r => r.Events)
                 .HasForeignKey(ev => ev.RouteId)
                 .OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(ev => ev.Group)
+                .WithMany(g => g.Events)
+                .HasForeignKey(ev => ev.GroupId)
+                .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        modelBuilder.Entity<RaceGroup>(e =>
+        {
+            e.HasKey(g => g.Id);
+            e.Property(g => g.Id).ValueGeneratedOnAdd();
         });
 
         modelBuilder.Entity<EventLocation>(e =>

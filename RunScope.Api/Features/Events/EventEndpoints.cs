@@ -23,6 +23,9 @@ public static class EventEndpoints
             var userId = GetUserId(ctx);
             if (userId is null) return Results.Unauthorized();
 
+            if (await HasOngoingEvent(db, userId.Value))
+                return Results.Conflict(OngoingEventMessage);
+
             var route = await db.Routes
                 .Include(r => r.Waypoints)
                 .Include(r => r.Segments)
@@ -30,21 +33,24 @@ public static class EventEndpoints
 
             if (route is null) return Results.NotFound("Route not found.");
 
-            var eventCode = GenerateEventCode();
-            while (await db.Events.AnyAsync(e => e.EventCode == eventCode))
-                eventCode = GenerateEventCode();
-
             var ev = new Event
             {
                 Id = Guid.NewGuid(),
                 UserId = userId.Value,
                 RouteId = route.Id,
-                EventCode = eventCode,
+                EventCode = await GenerateUniqueEventCode(db),
                 Status = EventStatus.Pending,
                 TargetTimeSeconds = request.TargetTimeSeconds,
                 PrTimeSeconds = request.PrTimeSeconds,
                 CreatedAt = DateTime.UtcNow,
             };
+
+            if (request.OpenToGroup == true)
+            {
+                var raceGroup = new RaceGroup { Id = Guid.NewGuid(), CreatedAt = DateTime.UtcNow };
+                db.RaceGroups.Add(raceGroup);
+                ev.GroupId = raceGroup.Id;
+            }
 
             db.Events.Add(ev);
             await db.SaveChangesAsync();
@@ -64,6 +70,7 @@ public static class EventEndpoints
                 .Include(e => e.Route)
                     .ThenInclude(r => r.Segments)
                 .Include(e => e.Locations.OrderByDescending(l => l.Timestamp).Take(1))
+                .OrderByDescending(e => e.CreatedAt)
                 .FirstOrDefaultAsync(e =>
                     e.UserId == userId &&
                     (e.Status == EventStatus.Pending ||
@@ -89,17 +96,33 @@ public static class EventEndpoints
             return Results.Ok(ToDto(ev, ev.Route));
         });
 
+        // GET /api/events/{id}/locations — the full GPS track, oldest first.
+        // Public like the event itself: spectators rebuild splits and replays from it.
+        group.MapGet("/{id:guid}/locations", async (Guid id, RunScopeDbContext db) =>
+        {
+            if (!await db.Events.AnyAsync(e => e.Id == id)) return Results.NotFound();
+
+            var locations = await db.EventLocations
+                .AsNoTracking()
+                .Where(l => l.EventId == id)
+                .OrderBy(l => l.Timestamp)
+                .ToListAsync();
+
+            return Results.Ok(locations.Select(ToLocationDto));
+        });
+
         // GET /api/events/code/{code} — get event by code (spectator manual join)
         group.MapGet("/code/{code}", async (string code, RunScopeDbContext db) =>
         {
+            var normalized = code.Trim().ToUpperInvariant();
+
             var ev = await db.Events
                 .Include(e => e.Route)
                     .ThenInclude(r => r.Waypoints)
                 .Include(e => e.Route)
                     .ThenInclude(r => r.Segments)
                 .Include(e => e.Locations.OrderByDescending(l => l.Timestamp).Take(1))
-                .FirstOrDefaultAsync(e =>
-                    e.EventCode == code.ToUpper());
+                .FirstOrDefaultAsync(e => e.EventCode == normalized);
 
             return ev is null ? Results.NotFound() : Results.Ok(ToDto(ev, ev.Route));
         });
@@ -142,6 +165,40 @@ public static class EventEndpoints
             return ev is null ? Results.NotFound() : Results.Ok(ToDto(ev, ev.Route));
         }).RequireAuthorization();
 
+        // POST /api/events/{id}/group — open a running event up so other runners can join it
+        group.MapPost("/{id:guid}/group", async (
+            Guid id,
+            HttpContext ctx,
+            RunScopeDbContext db,
+            IHubContext<SpectatorHub> hub) =>
+        {
+            var userId = GetUserId(ctx);
+            if (userId is null) return Results.Unauthorized();
+
+            var ev = await db.Events
+                .FirstOrDefaultAsync(e =>
+                    e.Id == id &&
+                    e.UserId == userId &&
+                    (e.Status == EventStatus.Pending || e.Status == EventStatus.Active));
+
+            if (ev is null) return Results.NotFound();
+
+            if (ev.GroupId is null)
+            {
+                var raceGroup = new RaceGroup { Id = Guid.NewGuid(), CreatedAt = DateTime.UtcNow };
+                db.RaceGroups.Add(raceGroup);
+                ev.GroupId = raceGroup.Id;
+                await db.SaveChangesAsync();
+
+                // Spectators already watching this runner switch over to the group view
+                await hub.Clients
+                    .Group(SpectatorGroups.ForEvent(ev.Id))
+                    .SendAsync("GroupOpened", new { eventId = ev.Id, groupId = ev.GroupId });
+            }
+
+            return Results.Ok(new { groupId = ev.GroupId });
+        }).RequireAuthorization();
+
         // PATCH /api/events/{id}/status
         group.MapPatch("/{id:guid}/status", async (
             Guid id,
@@ -168,9 +225,10 @@ public static class EventEndpoints
 
             // Broadcast status change to all spectators watching this event
             await hub.Clients
-                .Group(id.ToString())
+                .Groups(SpectatorGroups.For(ev))
                 .SendAsync("StatusUpdate", new
                 {
+                    eventId = ev.Id,
                     status = ev.Status.ToString(),
                     cancelReason = ev.CancelReason?.ToString(),
                     startedAt = FormatUtc(ev.StartedAt),
@@ -191,6 +249,9 @@ public static class EventEndpoints
         {
             var userId = GetUserId(ctx);
             if (userId is null) return Results.Unauthorized();
+
+            if (request.Coordinates is not { Length: 2 })
+                return Results.BadRequest("Coordinates must be [lng, lat].");
 
             var ev = await db.Events
                 .FirstOrDefaultAsync(e =>
@@ -227,11 +288,12 @@ public static class EventEndpoints
 
             // Broadcast to spectators via SignalR
             await hub.Clients
-                .Group(id.ToString())
+                .Groups(SpectatorGroups.For(ev))
                 .SendAsync("LocationUpdate", new
                 {
+                    eventId = ev.Id,
                     coordinates = request.Coordinates,
-                    timestamp = request.Timestamp,
+                    timestamp = FormatUtc(location.Timestamp),
                     distanceFromStart = request.DistanceFromStart,
                     currentPaceSecondsPerMile = request.CurrentPaceSecondsPerMile,
                     averagePaceSecondsPerMile = request.AveragePaceSecondsPerMile,
@@ -241,10 +303,31 @@ public static class EventEndpoints
         }).RequireAuthorization();
     }
 
-    private static Guid? GetUserId(HttpContext ctx)
+    // ── Shared helpers (also used by GroupEndpoints) ─────────────────────────
+
+    internal const string OngoingEventMessage =
+        "You already have an event in progress. End it before starting another.";
+
+    internal static Guid? GetUserId(HttpContext ctx)
     {
         var claim = ctx.User.FindFirstValue(ClaimTypes.NameIdentifier);
         return claim is null ? null : Guid.TryParse(claim, out var id) ? id : null;
+    }
+
+    // A runner can only host one event at a time — /active assumes as much
+    internal static Task<bool> HasOngoingEvent(RunScopeDbContext db, Guid userId) =>
+        db.Events.AnyAsync(e =>
+            e.UserId == userId &&
+            (e.Status == EventStatus.Pending ||
+             e.Status == EventStatus.Active ||
+             e.Status == EventStatus.Finished));
+
+    internal static async Task<string> GenerateUniqueEventCode(RunScopeDbContext db)
+    {
+        var eventCode = GenerateEventCode();
+        while (await db.Events.AnyAsync(e => e.EventCode == eventCode))
+            eventCode = GenerateEventCode();
+        return eventCode;
     }
 
     private static string GenerateEventCode()
@@ -255,62 +338,67 @@ public static class EventEndpoints
             .ToArray());
     }
 
-    private static object ToDto(Event ev, Core.Models.Route route) => new
+    internal static object ToDto(Event ev, Core.Models.Route route) => new
     {
         id = ev.Id,
         eventCode = ev.EventCode,
         routeId = ev.RouteId,
+        groupId = ev.GroupId,
         targetTimeSeconds = ev.TargetTimeSeconds,
         prTimeSeconds = ev.PrTimeSeconds,
-        route = new
-        {
-            id = route.Id,
-            name = route.Name,
-            totalDistance = route.TotalDistance,
-            createdAt = route.CreatedAt,
-            updatedAt = route.UpdatedAt,
-            waypoints = route.Waypoints
-                .OrderBy(w => w.Order)
-                .Select(w => new
-                {
-                    id = w.Id,
-                    order = w.Order,
-                    coordinates = new[] { w.Longitude, w.Latitude },
-                }),
-            segments = route.Segments.Select(s => new
-            {
-                fromWaypointId = s.FromWaypointId,
-                toWaypointId = s.ToWaypointId,
-                distance = s.Distance,
-                path = System.Text.Json.JsonSerializer.Deserialize<double[][]>(s.PathJson),
-            }),
-        },
+        route = ToRouteDto(route),
         status = ev.Status.ToString(),
         cancelReason = ev.CancelReason?.ToString(),
         createdAt = FormatUtc(ev.CreatedAt),
         startedAt = FormatUtc(ev.StartedAt),
         finishedAt = FormatUtc(ev.FinishedAt),
         endedAt = FormatUtc(ev.EndedAt),
-        lastLocation = ev.Locations.FirstOrDefault() is { } loc ? new
-        {
-            coordinates = new[] { loc.Longitude, loc.Latitude },
-            timestamp = FormatUtc(loc.Timestamp),
-            distanceFromStart = loc.DistanceFromStart,
-            currentPaceSecondsPerMile = loc.CurrentPaceSecondsPerMile,
-            averagePaceSecondsPerMile = loc.AveragePaceSecondsPerMile,
-        } : null,
+        lastLocation = ToLocationDto(ev.Locations.FirstOrDefault()),
     };
 
-    private static string? FormatUtc(DateTime? dt) =>
-    dt.HasValue
-    ? DateTime.SpecifyKind(dt.Value, DateTimeKind.Utc).ToString("O")
-    : null;
+    internal static object ToRouteDto(Core.Models.Route route) => new
+    {
+        id = route.Id,
+        name = route.Name,
+        totalDistance = route.TotalDistance,
+        createdAt = FormatUtc(route.CreatedAt),
+        updatedAt = FormatUtc(route.UpdatedAt),
+        waypoints = route.Waypoints
+            .OrderBy(w => w.Order)
+            .Select(w => new
+            {
+                id = w.Id,
+                order = w.Order,
+                coordinates = new[] { w.Longitude, w.Latitude },
+            }),
+        segments = route.Segments.Select(s => new
+        {
+            fromWaypointId = s.FromWaypointId,
+            toWaypointId = s.ToWaypointId,
+            distance = s.Distance,
+            path = System.Text.Json.JsonSerializer.Deserialize<double[][]>(s.PathJson),
+        }),
+    };
 
-    private static string FormatUtc(DateTime dt) =>
+    internal static object? ToLocationDto(EventLocation? loc) => loc is null ? null : new
+    {
+        coordinates = new[] { loc.Longitude, loc.Latitude },
+        timestamp = FormatUtc(loc.Timestamp),
+        distanceFromStart = loc.DistanceFromStart,
+        currentPaceSecondsPerMile = loc.CurrentPaceSecondsPerMile,
+        averagePaceSecondsPerMile = loc.AveragePaceSecondsPerMile,
+    };
+
+    internal static string? FormatUtc(DateTime? dt) =>
+        dt.HasValue
+            ? DateTime.SpecifyKind(dt.Value, DateTimeKind.Utc).ToString("O")
+            : null;
+
+    internal static string FormatUtc(DateTime dt) =>
         DateTime.SpecifyKind(dt, DateTimeKind.Utc).ToString("O");
 }
 
-public record CreateEventRequest(Guid RouteId, int? TargetTimeSeconds, int? PrTimeSeconds);
+public record CreateEventRequest(Guid RouteId, int? TargetTimeSeconds, int? PrTimeSeconds, bool? OpenToGroup);
 public record UpdateStatusRequest(
     EventStatus Status,
     DateTime? StartedAt,

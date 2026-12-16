@@ -58,9 +58,7 @@ public static class RouteEndpoints
         group.MapPost("/", async (
             [FromBody] UpsertRouteRequest request,
             HttpContext ctx,
-            RunScopeDbContext db,
-            IConfiguration config,
-            IHttpClientFactory httpClientFactory) =>
+            RunScopeDbContext db) =>
         {
             var userId = GetUserId(ctx);
             if (userId is null) return Results.Unauthorized();
@@ -91,9 +89,7 @@ public static class RouteEndpoints
             Guid id,
             [FromBody] UpsertRouteRequest request,
             HttpContext ctx,
-            RunScopeDbContext db,
-            IConfiguration config,
-            IHttpClientFactory httpClientFactory) =>
+            RunScopeDbContext db) =>
         {
             var userId = GetUserId(ctx);
             if (userId is null) return Results.Unauthorized();
@@ -157,7 +153,7 @@ public static class RouteEndpoints
                 // Force delete — remove linked events first
                 var linkedEvents = await db.Events
                     .Where(e => e.RouteId == id)
-                    .ToListAsync(); ;
+                    .ToListAsync();
                 db.Events.RemoveRange(linkedEvents);
             }
 
@@ -192,31 +188,7 @@ public static class RouteEndpoints
 
             if (source is null) return Results.NotFound();
 
-            var copy = new Core.Models.Route
-            {
-                Id = Guid.NewGuid(),
-                UserId = userId.Value,
-                Name = source.Name,
-                TotalDistance = source.TotalDistance,
-                CreatedAt = DateTime.UtcNow,
-                UpdatedAt = DateTime.UtcNow,
-                Waypoints = source.Waypoints.Select(w => new RouteWaypoint
-                {
-                    Id = Guid.NewGuid(),
-                    Order = w.Order,
-                    Longitude = w.Longitude,
-                    Latitude = w.Latitude,
-                    ElevationMeters = w.ElevationMeters,
-                }).ToList(),
-                Segments = source.Segments.Select(s => new RouteSegment
-                {
-                    Id = Guid.NewGuid(),
-                    FromWaypointId = s.FromWaypointId,
-                    ToWaypointId = s.ToWaypointId,
-                    Distance = s.Distance,
-                    PathJson = s.PathJson,
-                }).ToList(),
-            };
+            var copy = CopyRoute(source, userId.Value);
 
             db.Routes.Add(copy);
             await db.SaveChangesAsync();
@@ -226,6 +198,42 @@ public static class RouteEndpoints
     }
 
     // ── Shared helpers ──────────────────────────────────────────────────────
+
+    // Deep-copies a route (waypoints + segments) into another user's account.
+    // Segments reference waypoints by ID, so the copy's segments are remapped
+    // onto the copy's new waypoint IDs - otherwise the route line can't be rebuilt.
+    internal static Core.Models.Route CopyRoute(Core.Models.Route source, Guid userId)
+    {
+        var routeId = Guid.NewGuid();
+        var idMap = source.Waypoints.ToDictionary(w => w.Id, _ => Guid.NewGuid());
+
+        return new Core.Models.Route
+        {
+            Id = routeId,
+            UserId = userId,
+            Name = source.Name,
+            TotalDistance = source.TotalDistance,
+            CreatedAt = DateTime.UtcNow,
+            UpdatedAt = DateTime.UtcNow,
+            Waypoints = source.Waypoints.Select(w => new RouteWaypoint
+            {
+                Id = idMap[w.Id],
+                RouteId = routeId,
+                Order = w.Order,
+                Longitude = w.Longitude,
+                Latitude = w.Latitude,
+            }).ToList(),
+            Segments = source.Segments.Select(s => new RouteSegment
+            {
+                Id = Guid.NewGuid(),
+                RouteId = routeId,
+                FromWaypointId = idMap.TryGetValue(s.FromWaypointId, out var fromId) ? fromId : s.FromWaypointId,
+                ToWaypointId = idMap.TryGetValue(s.ToWaypointId, out var toId) ? toId : s.ToWaypointId,
+                Distance = s.Distance,
+                PathJson = s.PathJson,
+            }).ToList(),
+        };
+    }
 
     private static (List<RouteWaypoint> waypoints, List<RouteSegment> segments) BuildWaypointsAndSegments(
         Guid routeId,
@@ -279,7 +287,6 @@ public static class RouteEndpoints
                 id = w.Id,
                 order = w.Order,
                 coordinates = new[] { w.Longitude, w.Latitude },
-                elevationMeters = w.ElevationMeters,
             }),
         segments = r.Segments.Select(s => new
         {

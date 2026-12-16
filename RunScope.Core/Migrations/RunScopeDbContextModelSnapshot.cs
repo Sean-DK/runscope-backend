@@ -44,6 +44,9 @@ namespace RunScope.Core.Migrations
                     b.Property<DateTime?>("FinishedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<Guid?>("GroupId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<int?>("PrTimeSeconds")
                         .HasColumnType("int");
 
@@ -67,6 +70,8 @@ namespace RunScope.Core.Migrations
 
                     b.HasIndex("EventCode")
                         .IsUnique();
+
+                    b.HasIndex("GroupId");
 
                     b.HasIndex("RouteId");
 
@@ -165,6 +170,20 @@ namespace RunScope.Core.Migrations
                     b.ToTable("PersonalRecords");
                 });
 
+            modelBuilder.Entity("RunScope.Core.Models.RaceGroup", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("RaceGroups");
+                });
+
             modelBuilder.Entity("RunScope.Core.Models.Route", b =>
                 {
                     b.Property<Guid>("Id")
@@ -229,9 +248,6 @@ namespace RunScope.Core.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
-                    b.Property<double?>("ElevationMeters")
-                        .HasColumnType("float");
-
                     b.Property<double>("Latitude")
                         .HasColumnType("float");
 
@@ -294,6 +310,11 @@ namespace RunScope.Core.Migrations
 
             modelBuilder.Entity("RunScope.Core.Models.Event", b =>
                 {
+                    b.HasOne("RunScope.Core.Models.RaceGroup", "Group")
+                        .WithMany("Events")
+                        .HasForeignKey("GroupId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("RunScope.Core.Models.Route", "Route")
                         .WithMany("Events")
                         .HasForeignKey("RouteId")
@@ -305,6 +326,8 @@ namespace RunScope.Core.Migrations
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.Navigation("Group");
 
                     b.Navigation("Route");
 
@@ -380,6 +403,11 @@ namespace RunScope.Core.Migrations
             modelBuilder.Entity("RunScope.Core.Models.Event", b =>
                 {
                     b.Navigation("Locations");
+                });
+
+            modelBuilder.Entity("RunScope.Core.Models.RaceGroup", b =>
+                {
+                    b.Navigation("Events");
                 });
 
             modelBuilder.Entity("RunScope.Core.Models.Route", b =>
