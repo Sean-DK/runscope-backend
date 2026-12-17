@@ -134,6 +134,13 @@ public static class TrackerEndpoints
 
             var tracker = await db.Trackers.FirstOrDefaultAsync(t => t.UserId == userId);
             if (tracker is null) return Results.NotFound();
+
+            // Its run would go quiet partway through
+            var inUse = await db.Events.AnyAsync(e =>
+                e.TrackerId == tracker.Id &&
+                (e.Status == EventStatus.Pending || e.Status == EventStatus.Active));
+            if (inUse) return Results.Conflict("Your tracker is tracking a run. End the run first.");
+
             db.Trackers.Remove(tracker);
             await db.SaveChangesAsync();
             return Results.NoContent();

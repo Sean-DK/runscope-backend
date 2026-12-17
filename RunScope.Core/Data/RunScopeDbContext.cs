@@ -72,6 +72,9 @@ public class RunScopeDbContext(DbContextOptions<RunScopeDbContext> options)
             e.Property(ev => ev.Status).HasConversion<string>();
             e.Property(ev => ev.CancelReason).HasConversion<string>();
             e.Property(ev => ev.PaceStrategy).HasConversion<string>().HasMaxLength(16);
+            e.Property(ev => ev.TrackingSource).HasConversion<string>().HasMaxLength(16)
+                .HasDefaultValue(TrackingSource.Phone).ValueGeneratedNever();
+            e.HasIndex(ev => ev.TrackerId);
             e.HasOne(ev => ev.User)
                 .WithMany(u => u.Events)
                 .HasForeignKey(ev => ev.UserId)

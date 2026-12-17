@@ -11,6 +11,7 @@ namespace RunScope.Api.Features.Trackers;
 public sealed class TrackerService(
     IServiceScopeFactory scopes,
     TrackerConnections connections,
+    TrackerRuns runs,
     IDataProtectionProvider dataProtection,
     IOptions<TrackerOptions> options,
     ILogger<TrackerService> log)
@@ -46,9 +47,10 @@ public sealed class TrackerService(
         tracker.LastSeenAt = now;
         tracker.ProtocolVersion = message.ProtocolVersion;
 
+        var fixes = message.IsReport ? AtTrack.Fixes(message) : [];
         if (message.IsReport)
         {
-            var latest = AtTrack.Fixes(message).MaxBy(f => f.Time);
+            var latest = fixes.MaxBy(f => f.Time);
             if (latest is not null && (tracker.LastFixAt is null || latest.Time > tracker.LastFixAt))
             {
                 tracker.LastFixAt = latest.Time;
@@ -77,6 +79,11 @@ public sealed class TrackerService(
         }
 
         await db.SaveChangesAsync(ct);
+
+        // A run waiting on this tracker gets its positions
+        if (fixes.Count > 0 && tracker.Status == TrackerLinkStatus.Linked)
+            await runs.IngestAsync(db, tracker, fixes, ct);
+
         await SendQueuedAsync(db, tracker, connection, ct);
     }
 

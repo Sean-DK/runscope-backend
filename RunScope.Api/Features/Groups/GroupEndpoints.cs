@@ -86,6 +86,9 @@ public static class GroupEndpoints
             if (await HasOngoingEvent(db, userId.Value))
                 return Results.Conflict(OngoingEventMessage);
 
+            var (trackerId, trackerError) = await TrackerFor(db, userId.Value, request.TrackingSource);
+            if (trackerError is not null) return Results.BadRequest(trackerError);
+
             RunScope.Core.Models.Route route;
             if (request.RouteId is { } ownRouteId)
             {
@@ -127,6 +130,8 @@ public static class GroupEndpoints
                 TargetTimeSeconds = request.TargetTimeSeconds,
                 PrTimeSeconds = request.PrTimeSeconds,
                 PaceStrategy = PaceFor(request.TargetTimeSeconds, request.PaceStrategy),
+                TrackingSource = request.TrackingSource ?? TrackingSource.Phone,
+                TrackerId = trackerId,
                 CreatedAt = DateTime.UtcNow,
             };
 
@@ -183,4 +188,5 @@ public record JoinGroupRequest(
     Guid? SeriesId = null,
     string? NewSeriesName = null,
     EventType? NewSeriesType = null,
-    double? NewSeriesCustomDistanceMeters = null);
+    double? NewSeriesCustomDistanceMeters = null,
+    TrackingSource? TrackingSource = null);

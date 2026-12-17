@@ -25,6 +25,13 @@ public enum PaceStrategy
     Negative    // slower first half, faster second
 }
 
+// Where a run's positions come from
+public enum TrackingSource
+{
+    Phone,      // the runner's phone posts them, worked out on the phone
+    Tracker     // their linked GPS tracker reports them, worked out on the server
+}
+
 // One run: a single runner's tracked (or manually added) attempt at an
 // event series. Called an "event" in code for history's sake; the app calls it a run.
 public class Event
@@ -53,6 +60,12 @@ public class Event
     public DateTime? DeletedAt { get; set; }
 
     public string EventCode { get; set; } = string.Empty;
+
+    public TrackingSource TrackingSource { get; set; } = TrackingSource.Phone;
+
+    // The tracker a Tracker run listens to. Not a foreign key: unlinking a
+    // tracker leaves the runs it tracked alone.
+    public Guid? TrackerId { get; set; }
 
     public EventStatus Status { get; set; } = EventStatus.Pending;
 

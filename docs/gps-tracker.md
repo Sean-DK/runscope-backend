@@ -22,6 +22,29 @@ GL30MG) reports their position, and RunScope treats it like the phone would.
 - **Commands.** Trackers only take commands while connected, and a sleeping
   one may only connect every few minutes, so commands wait in `TrackerCommands`
   and go out the next time the tracker says anything.
+- **Tracker runs.** A run is created with `trackingSource: "Tracker"` (needs a
+  linked tracker). Its fixes go through `TrackerRuns`, which does on the server
+  what the phone does in `useEventHost`: projects each fix onto the course
+  (`RouteGeometry`, a port of the app's `routeGeometry.ts`), keeps distance from
+  going backwards, works out current pace over the last mile and average pace
+  since the start, and starts and finishes the run at the 10 m lines (the
+  finish only once 98% of the course is covered). The results are stored as
+  ordinary `EventLocations` and broadcast as `LocationUpdate` / `StatusUpdate`,
+  so spectators, splits, replay and records work unchanged. The phone's own
+  location posts are ignored for these runs.
+  - Fixes are a few seconds apart, enough to step right over a 10 m circle, so
+    the stretch between two fixes is checked and the crossing time is
+    interpolated rather than taken from whichever fix landed inside.
+  - Buffered `+BUFF` fixes, sent once signal is back, are slotted into place
+    and the run is worked out again from the earliest one, including a start
+    line crossed while the tracker had no signal. Spectators get
+    `LocationsBackfilled` and fetch the track again.
+  - Fixes from before the run was set up, after the finish, with no accuracy
+    (HDOP 0: the tracker repeating its last known position) or stamped more
+    than 2 minutes in the future are ignored.
+  - Like the phone, a tracker run starts when the tracker first comes within
+    10 m of the start line, so a runner waiting right on the line starts early.
+    Starting it by hand from the app works the same as for a phone run.
 
 ## Before it can go live
 
@@ -46,13 +69,9 @@ GL30MG) reports their position, and RunScope treats it like the phone would.
 
 ## Still to build
 
-1. **Server-side run tracking.** The phone currently snaps GPS to the route,
-   detects the start and finish lines, and works out pace. For tracker runs
-   the server has to do the same with the tracker's fixes, including buffered
-   (`+BUFF`) reports that arrive late and out of order.
-2. **Race mode.** Starting a tracker run queues commands for frequent reports
+1. **Race mode.** Starting a tracker run queues commands for frequent reports
    and no sleeping; ending it puts the tracker back into power saving.
-3. **App.** Choose Phone or Tracker when starting a run (the phone's GPS is
+2. **App.** Choose Phone or Tracker when starting a run (the phone's GPS is
    ignored for tracker runs). The host screen shows the tracker's status
    (race mode confirmed, last fix, battery) instead of the phone's GPS.
 
@@ -61,4 +80,5 @@ GL30MG) reports their position, and RunScope treats it like the phone would.
 `tools/tracker-sim/sim.cjs` pretends to be a tracker: it reports positions over
 TCP in the @Track format and acknowledges commands only with its password,
 like the real thing. `node tools/tracker-sim/sim.cjs <imei> <password>` runs one
-against a local API; it also works as a module for scripted tests.
+against a local API; it also works as a module for scripted tests (its
+`report(fixes, { prefix: '+BUFF' })` sends held-back fixes).

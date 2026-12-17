@@ -155,6 +155,7 @@ builder.Services.AddSignalR();
 builder.Services.AddDataProtection();
 builder.Services.Configure<TrackerOptions>(builder.Configuration.GetSection(TrackerOptions.Section));
 builder.Services.AddSingleton<TrackerConnections>();
+builder.Services.AddSingleton<TrackerRuns>();
 builder.Services.AddSingleton<TrackerService>();
 if (!args.Contains("migrate")) builder.Services.AddHostedService<TrackerServer>();
 

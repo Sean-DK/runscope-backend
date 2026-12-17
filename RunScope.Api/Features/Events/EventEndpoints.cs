@@ -34,6 +34,9 @@ public static class EventEndpoints
 
             if (route is null) return Results.NotFound("Route not found.");
 
+            var (trackerId, trackerError) = await TrackerFor(db, userId.Value, request.TrackingSource);
+            if (trackerError is not null) return Results.BadRequest(trackerError);
+
             // Every run belongs to an event; without one it's named after the route
             var (series, seriesError) = await SeriesEndpoints.ResolveSeriesAsync(db, userId.Value, request.SeriesId,
                 new NewSeries(request.NewSeriesName, request.NewSeriesType, request.NewSeriesCustomDistanceMeters), route.Name);
@@ -52,6 +55,8 @@ public static class EventEndpoints
                 TargetTimeSeconds = request.TargetTimeSeconds,
                 PrTimeSeconds = request.PrTimeSeconds,
                 PaceStrategy = PaceFor(request.TargetTimeSeconds, request.PaceStrategy),
+                TrackingSource = request.TrackingSource ?? TrackingSource.Phone,
+                TrackerId = trackerId,
                 CreatedAt = DateTime.UtcNow,
             };
 
@@ -265,24 +270,7 @@ public static class EventEndpoints
             if (request.EndedAt.HasValue) ev.EndedAt = request.EndedAt;
             if (request.CancelReason.HasValue) ev.CancelReason = request.CancelReason;
 
-            await db.SaveChangesAsync();
-
-            // The run's over: keep its splits for the event's records
-            if (RunSplitStore.DoneStatuses.Contains(ev.Status))
-                await RunSplitStore.SaveTrackedAsync(db, ev);
-
-            // Broadcast status change to all spectators watching this event
-            await hub.Clients
-                .Groups(SpectatorGroups.For(ev))
-                .SendAsync("StatusUpdate", new
-                {
-                    eventId = ev.Id,
-                    status = ev.Status.ToString(),
-                    cancelReason = ev.CancelReason?.ToString(),
-                    startedAt = FormatUtc(ev.StartedAt),
-                    finishedAt = FormatUtc(ev.FinishedAt),
-                    endedAt = FormatUtc(ev.EndedAt),
-                });
+            await CommitStatusAsync(db, hub, ev);
 
             return Results.Ok(new { status = ev.Status.ToString() });
         }).RequireAuthorization();
@@ -308,6 +296,9 @@ public static class EventEndpoints
                     (e.Status == EventStatus.Pending || e.Status == EventStatus.Active));
 
             if (ev is null) return Results.NotFound();
+
+            // The tracker's positions are the run's; the phone's would fight them
+            if (ev.TrackingSource == TrackingSource.Tracker) return Results.Ok();
 
             var mostRecentLocation = await db.EventLocations
                 .Where(l => l.EventId == id)
@@ -337,15 +328,7 @@ public static class EventEndpoints
             // Broadcast to spectators via SignalR
             await hub.Clients
                 .Groups(SpectatorGroups.For(ev))
-                .SendAsync("LocationUpdate", new
-                {
-                    eventId = ev.Id,
-                    coordinates = request.Coordinates,
-                    timestamp = FormatUtc(location.Timestamp),
-                    distanceFromStart = request.DistanceFromStart,
-                    currentPaceSecondsPerMile = request.CurrentPaceSecondsPerMile,
-                    averagePaceSecondsPerMile = request.AveragePaceSecondsPerMile,
-                });
+                .SendAsync("LocationUpdate", LocationUpdateMessage(ev, location));
 
             return Results.Ok();
         }).RequireAuthorization();
@@ -355,6 +338,42 @@ public static class EventEndpoints
 
     internal const string OngoingEventMessage =
         "You already have a run in progress. End it before starting another.";
+
+    // Saves a run's new status and lets everyone know - whether the runner's
+    // phone said so or the server worked it out from their tracker
+    internal static async Task CommitStatusAsync(RunScopeDbContext db, IHubContext<SpectatorHub> hub, Event ev)
+    {
+        await db.SaveChangesAsync();
+
+        // The run's over: keep its splits for the event's records
+        if (RunSplitStore.DoneStatuses.Contains(ev.Status))
+            await RunSplitStore.SaveTrackedAsync(db, ev);
+
+        // Broadcast status change to all spectators watching this event
+        await hub.Clients
+            .Groups(SpectatorGroups.For(ev))
+            .SendAsync("StatusUpdate", StatusUpdateMessage(ev));
+    }
+
+    internal static object StatusUpdateMessage(Event ev) => new
+    {
+        eventId = ev.Id,
+        status = ev.Status.ToString(),
+        cancelReason = ev.CancelReason?.ToString(),
+        startedAt = FormatUtc(ev.StartedAt),
+        finishedAt = FormatUtc(ev.FinishedAt),
+        endedAt = FormatUtc(ev.EndedAt),
+    };
+
+    internal static object LocationUpdateMessage(Event ev, EventLocation location) => new
+    {
+        eventId = ev.Id,
+        coordinates = new[] { location.Longitude, location.Latitude },
+        timestamp = FormatUtc(location.Timestamp),
+        distanceFromStart = location.DistanceFromStart,
+        currentPaceSecondsPerMile = location.CurrentPaceSecondsPerMile,
+        averagePaceSecondsPerMile = location.AveragePaceSecondsPerMile,
+    };
 
     internal static Guid? GetUserId(HttpContext ctx)
     {
@@ -369,6 +388,17 @@ public static class EventEndpoints
             (e.Status == EventStatus.Pending ||
              e.Status == EventStatus.Active ||
              e.Status == EventStatus.Finished));
+
+    // A tracker run needs a tracker that's linked and confirmed
+    internal static async Task<(Guid? TrackerId, string? Error)> TrackerFor(
+        RunScopeDbContext db, Guid userId, TrackingSource? source)
+    {
+        if (source != TrackingSource.Tracker) return (null, null);
+        var tracker = await db.Trackers.FirstOrDefaultAsync(t => t.UserId == userId);
+        return tracker is { Status: TrackerLinkStatus.Linked }
+            ? (tracker.Id, null)
+            : (null, "Link a tracker on the You page first.");
+    }
 
     internal static async Task<string> GenerateUniqueEventCode(RunScopeDbContext db)
     {
@@ -402,6 +432,7 @@ public static class EventEndpoints
         targetTimeSeconds = ev.TargetTimeSeconds,
         prTimeSeconds = ev.PrTimeSeconds,
         paceStrategy = ev.PaceStrategy?.ToString(),
+        trackingSource = ev.TrackingSource.ToString(),
         route = ToRouteDto(route),
         status = ev.Status.ToString(),
         cancelReason = ev.CancelReason?.ToString(),
@@ -466,7 +497,8 @@ public record CreateEventRequest(
     Guid? SeriesId = null,          // an existing event of theirs...
     string? NewSeriesName = null,   // ...or a new one, of this type
     EventType? NewSeriesType = null,
-    double? NewSeriesCustomDistanceMeters = null);
+    double? NewSeriesCustomDistanceMeters = null,
+    TrackingSource? TrackingSource = null);
 public record UpdateStatusRequest(
     EventStatus Status,
     DateTime? StartedAt,

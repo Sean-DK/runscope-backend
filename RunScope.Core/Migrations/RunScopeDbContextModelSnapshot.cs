@@ -82,6 +82,15 @@ namespace RunScope.Core.Migrations
                     b.Property<int?>("TargetTimeSeconds")
                         .HasColumnType("int");
 
+                    b.Property<Guid?>("TrackerId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("TrackingSource")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)")
+                        .HasDefaultValue("Phone");
+
                     b.Property<Guid>("UserId")
                         .HasColumnType("uniqueidentifier");
 
@@ -95,6 +104,8 @@ namespace RunScope.Core.Migrations
                     b.HasIndex("RouteId");
 
                     b.HasIndex("SeriesId");
+
+                    b.HasIndex("TrackerId");
 
                     b.HasIndex("UserId");
 
