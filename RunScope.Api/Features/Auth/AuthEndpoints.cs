@@ -37,10 +37,14 @@ public static class AuthEndpoints
         }).RequireAuthorization();
 
         // GET /api/auth/google — initiates OAuth flow
-        group.MapGet("/google", (HttpContext ctx, string? returnUrl) =>
+        // From the iOS app, also client=ios and challenge=<base64url SHA-256 of
+        // its secret>: the sign-in then comes back through the app's URL scheme.
+        group.MapGet("/google", (HttpContext ctx, string? returnUrl, string? client, string? challenge) =>
         {
             var redirectUrl = $"/api/auth/google/callback?returnUrl={Uri.EscapeDataString(returnUrl ?? "/")}";
             var properties = new AuthenticationProperties { RedirectUri = redirectUrl };
+            if (client is not null && !AppSignIn.Begin(properties, client, challenge))
+                return Results.BadRequest("Unknown app sign-in.");
             return Results.Challenge(properties, [GoogleDefaults.AuthenticationScheme]);
         });
 
@@ -58,6 +62,8 @@ public static class AuthEndpoints
                     t.ExpiresAt > DateTime.UtcNow);
 
             if (ott is null)
+                return Results.BadRequest("Invalid or expired token.");
+            if (!AppSignIn.Verifies(ott.CodeChallenge, request.Verifier))
                 return Results.BadRequest("Invalid or expired token.");
 
             ott.Used = true;
@@ -103,4 +109,4 @@ public static class AuthEndpoints
     }
 }
 
-public record ExchangeTokenRequest(string Token);
+public record ExchangeTokenRequest(string Token, string? Verifier = null);

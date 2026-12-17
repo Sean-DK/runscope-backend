@@ -135,13 +135,14 @@ builder.Services.AddAuthentication(options =>
             Token = token,
             ExpiresAt = DateTime.UtcNow.AddMinutes(5),
             Used = false,
+            CodeChallenge = AppSignIn.ChallengeFor(ctx.Properties),
         });
         await db.SaveChangesAsync();
 
         var frontendBase = config["Cors:AllowedOrigins"]?.Split(',').First()
             ?? "https://runscope.stablesea.net";
         var returnUrl = ctx.Properties?.RedirectUri ?? "/";
-        ctx.ReturnUri = $"{frontendBase}/auth/callback?returnUrl={Uri.EscapeDataString(returnUrl)}&token={token}";
+        ctx.ReturnUri = AppSignIn.CallbackUrl(ctx.Properties, frontendBase, returnUrl, token);
     };
 });
 

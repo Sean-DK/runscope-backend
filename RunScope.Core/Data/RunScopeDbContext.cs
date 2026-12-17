@@ -154,6 +154,7 @@ public class RunScopeDbContext(DbContextOptions<RunScopeDbContext> options)
         {
             e.HasKey(t => t.Id);
             e.HasIndex(t => t.Token).IsUnique();
+            e.Property(t => t.CodeChallenge).HasMaxLength(64);
             e.HasOne(t => t.User)
                 .WithMany()
                 .HasForeignKey(t => t.UserId)
