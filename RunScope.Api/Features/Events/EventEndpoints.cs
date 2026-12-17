@@ -123,11 +123,13 @@ public static class EventEndpoints
             return Results.Ok(locations.Select(ToLocationDto));
         });
 
-        // GET /api/events/{id}/records — the fastest full split in any earlier run
-        // of the same event, per unit. A split faster than this is gold. Public,
-        // like the run itself, so spectators can see golds as they happen.
-        // Also carries the stretches of this run marked as bad data, whose
-        // splits can't be gold either.
+        // GET /api/events/{id}/records — the fastest full split in any of the
+        // runner's earlier runs of the same type of event, per unit. A split
+        // faster than this is gold. Public, like the run itself, so spectators
+        // can see golds as they happen. Also carries the stretches of this run
+        // marked as bad data, whose splits can't be gold either, and what
+        // spectators need to be told what a gold split means: the runner's
+        // first name and the type of event.
         group.MapGet("/{id:guid}/records", async (Guid id, RunScopeDbContext db) =>
         {
             var ev = await db.Events.FirstOrDefaultAsync(e => e.Id == id);
@@ -135,7 +137,19 @@ public static class EventEndpoints
 
             var (mile, km) = await RunSplitStore.RecordsBeforeAsync(db, ev);
             var flags = await SeriesEndpoints.FlagsForAsync(db, ev.Id);
-            return Results.Ok(new { mile, kilometer = km, flags });
+            var about = await db.Events
+                .Where(e => e.Id == id)
+                .Select(e => new { e.User.Name, e.Series.Type, e.Series.CustomDistanceMeters })
+                .FirstAsync();
+            return Results.Ok(new
+            {
+                mile,
+                kilometer = km,
+                flags,
+                runnerFirstName = FirstName(about.Name),
+                eventType = about.Type.ToString(),
+                customDistanceMeters = about.CustomDistanceMeters,
+            });
         });
 
         // GET /api/events/code/{code} — get event by code (spectator manual join)
@@ -438,6 +452,9 @@ public static class EventEndpoints
 
     internal static string FormatUtc(DateTime dt) =>
         DateTime.SpecifyKind(dt, DateTimeKind.Utc).ToString("O");
+
+    private static string? FirstName(string name) =>
+        name.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
 }
 
 public record CreateEventRequest(
