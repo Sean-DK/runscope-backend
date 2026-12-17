@@ -15,6 +15,8 @@ services:
     image: runscope-api:latest
     ports:
       - "8082:8080"
+      # GPS trackers report here over plain TCP (forward it on the router too)
+      - "5004:5004"
     environment:
       - ASPNETCORE_ENVIRONMENT=Production
       - ASPNETCORE_URLS=http://+:8080

@@ -18,6 +18,8 @@ public class RunScopeDbContext(DbContextOptions<RunScopeDbContext> options)
     public DbSet<EventSeries> EventSeries => Set<EventSeries>();
     public DbSet<RunSplit> RunSplits => Set<RunSplit>();
     public DbSet<SplitFlag> SplitFlags => Set<SplitFlag>();
+    public DbSet<Tracker> Trackers => Set<Tracker>();
+    public DbSet<TrackerCommand> TrackerCommands => Set<TrackerCommand>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -130,6 +132,36 @@ public class RunScopeDbContext(DbContextOptions<RunScopeDbContext> options)
             e.HasOne(f => f.Event)
                 .WithMany(ev => ev.SplitFlags)
                 .HasForeignKey(f => f.EventId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<Tracker>(e =>
+        {
+            e.HasKey(t => t.Id);
+            e.Property(t => t.Id).ValueGeneratedOnAdd();
+            e.Property(t => t.Imei).HasMaxLength(15);
+            e.HasIndex(t => t.Imei).IsUnique();
+            // One tracker per runner, for now
+            e.HasIndex(t => t.UserId).IsUnique();
+            e.Property(t => t.Status).HasConversion<string>().HasMaxLength(16);
+            e.Property(t => t.ProtocolVersion).HasMaxLength(16);
+            e.HasOne(t => t.User)
+                .WithMany()
+                .HasForeignKey(t => t.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<TrackerCommand>(e =>
+        {
+            e.HasKey(c => c.Id);
+            e.Property(c => c.Id).ValueGeneratedOnAdd();
+            e.Property(c => c.Kind).HasConversion<string>().HasMaxLength(16);
+            e.Property(c => c.Status).HasConversion<string>().HasMaxLength(16);
+            e.Property(c => c.SerialNumber).HasMaxLength(4);
+            e.HasIndex(c => new { c.TrackerId, c.Status });
+            e.HasOne(c => c.Tracker)
+                .WithMany(t => t.Commands)
+                .HasForeignKey(c => c.TrackerId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
 

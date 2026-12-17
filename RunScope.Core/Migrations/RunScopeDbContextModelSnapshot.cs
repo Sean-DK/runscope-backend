@@ -387,6 +387,109 @@ namespace RunScope.Core.Migrations
                     b.ToTable("SplitFlags");
                 });
 
+            modelBuilder.Entity("RunScope.Core.Models.Tracker", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int?>("BatteryPercent")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Imei")
+                        .IsRequired()
+                        .HasMaxLength(15)
+                        .HasColumnType("nvarchar(15)");
+
+                    b.Property<DateTime?>("LastFixAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<double?>("LastLatitude")
+                        .HasColumnType("float");
+
+                    b.Property<double?>("LastLongitude")
+                        .HasColumnType("float");
+
+                    b.Property<DateTime?>("LastSeenAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("LinkedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("PasswordProtected")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ProtocolVersion")
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Imei")
+                        .IsUnique();
+
+                    b.HasIndex("UserId")
+                        .IsUnique();
+
+                    b.ToTable("Trackers");
+                });
+
+            modelBuilder.Entity("RunScope.Core.Models.TrackerCommand", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("AckedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<DateTime?>("SentAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("SerialNumber")
+                        .IsRequired()
+                        .HasMaxLength(4)
+                        .HasColumnType("nvarchar(4)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<string>("Template")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid>("TrackerId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TrackerId", "Status");
+
+                    b.ToTable("TrackerCommands");
+                });
+
             modelBuilder.Entity("RunScope.Core.Models.User", b =>
                 {
                     b.Property<Guid>("Id")
@@ -560,6 +663,28 @@ namespace RunScope.Core.Migrations
                     b.Navigation("Event");
                 });
 
+            modelBuilder.Entity("RunScope.Core.Models.Tracker", b =>
+                {
+                    b.HasOne("RunScope.Core.Models.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("RunScope.Core.Models.TrackerCommand", b =>
+                {
+                    b.HasOne("RunScope.Core.Models.Tracker", "Tracker")
+                        .WithMany("Commands")
+                        .HasForeignKey("TrackerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Tracker");
+                });
+
             modelBuilder.Entity("RunScope.Core.Models.Event", b =>
                 {
                     b.Navigation("Locations");
@@ -586,6 +711,11 @@ namespace RunScope.Core.Migrations
                     b.Navigation("Segments");
 
                     b.Navigation("Waypoints");
+                });
+
+            modelBuilder.Entity("RunScope.Core.Models.Tracker", b =>
+                {
+                    b.Navigation("Commands");
                 });
 
             modelBuilder.Entity("RunScope.Core.Models.User", b =>

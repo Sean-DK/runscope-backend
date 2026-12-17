@@ -8,6 +8,7 @@ using RunScope.Api.Features.Events;
 using RunScope.Api.Features.Groups;
 using RunScope.Api.Features.Routes;
 using RunScope.Api.Features.Series;
+using RunScope.Api.Features.Trackers;
 using RunScope.Api.Features.Users;
 using RunScope.Api.Hubs;
 using RunScope.Core.Data;
@@ -150,6 +151,13 @@ builder.Services.AddAuthorization();
 // SignalR
 builder.Services.AddSignalR();
 
+// GPS trackers: a TCP listener for their reports, and the commands they're sent
+builder.Services.AddDataProtection();
+builder.Services.Configure<TrackerOptions>(builder.Configuration.GetSection(TrackerOptions.Section));
+builder.Services.AddSingleton<TrackerConnections>();
+builder.Services.AddSingleton<TrackerService>();
+if (!args.Contains("migrate")) builder.Services.AddHostedService<TrackerServer>();
+
 // CORS — allow React dev server and production frontend
 builder.Services.AddCors(options =>
 {
@@ -187,6 +195,7 @@ app.MapEventEndpoints();
 app.MapUserEndpoints();
 app.MapGroupEndpoints();
 app.MapSeriesEndpoints();
+app.MapTrackerEndpoints();
 
 // SignalR hub
 app.MapHub<SpectatorHub>("/hubs/spectator");
