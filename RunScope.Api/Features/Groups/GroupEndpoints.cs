@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using RunScope.Api.Features.Routes;
 using RunScope.Api.Features.Series;
+using RunScope.Api.Features.Trackers;
 using RunScope.Api.Hubs;
 using RunScope.Core.Data;
 using RunScope.Core.Models;
@@ -52,7 +53,8 @@ public static class GroupEndpoints
             [FromBody] JoinGroupRequest request,
             HttpContext ctx,
             RunScopeDbContext db,
-            IHubContext<SpectatorHub> hub) =>
+            IHubContext<SpectatorHub> hub,
+            TrackerService trackers) =>
         {
             var userId = GetUserId(ctx);
             if (userId is null) return Results.Unauthorized();
@@ -137,6 +139,8 @@ public static class GroupEndpoints
 
             db.Events.Add(ev);
             await db.SaveChangesAsync();
+
+            if (trackerId is { } linked) await trackers.SyncRaceModeAsync(linked);
 
             await hub.Clients
                 .Group(SpectatorGroups.ForRaceGroup(groupId))

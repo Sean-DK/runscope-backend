@@ -466,6 +466,9 @@ namespace RunScope.Core.Migrations
                     b.Property<DateTime?>("AckedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<int>("Attempts")
+                        .HasColumnType("int");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 

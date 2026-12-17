@@ -2,6 +2,7 @@
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using RunScope.Api.Features.Series;
+using RunScope.Api.Features.Trackers;
 using RunScope.Api.Hubs;
 using RunScope.Core.Data;
 using RunScope.Core.Models;
@@ -19,7 +20,8 @@ public static class EventEndpoints
         group.MapPost("/", async (
             [FromBody] CreateEventRequest request,
             HttpContext ctx,
-            RunScopeDbContext db) =>
+            RunScopeDbContext db,
+            TrackerService trackers) =>
         {
             var userId = GetUserId(ctx);
             if (userId is null) return Results.Unauthorized();
@@ -69,6 +71,9 @@ public static class EventEndpoints
 
             db.Events.Add(ev);
             await db.SaveChangesAsync();
+
+            // Wake the tracker up for the race
+            if (trackerId is { } linked) await trackers.SyncRaceModeAsync(linked);
 
             return Results.Created($"/api/events/{ev.Id}", ToDto(ev, route));
         }).RequireAuthorization();
@@ -254,7 +259,8 @@ public static class EventEndpoints
             [FromBody] UpdateStatusRequest request,
             HttpContext ctx,
             RunScopeDbContext db,
-            IHubContext<SpectatorHub> hub) =>
+            IHubContext<SpectatorHub> hub,
+            TrackerService trackers) =>
         {
             var userId = GetUserId(ctx);
             if (userId is null) return Results.Unauthorized();
@@ -271,6 +277,9 @@ public static class EventEndpoints
             if (request.CancelReason.HasValue) ev.CancelReason = request.CancelReason;
 
             await CommitStatusAsync(db, hub, ev);
+
+            // A finished or ended run lets its tracker rest again
+            if (ev.TrackerId is { } trackerId) await trackers.SyncRaceModeAsync(trackerId);
 
             return Results.Ok(new { status = ev.Status.ToString() });
         }).RequireAuthorization();

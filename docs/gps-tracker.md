@@ -22,6 +22,18 @@ GL30MG) reports their position, and RunScope treats it like the phone would.
 - **Commands.** Trackers only take commands while connected, and a sleeping
   one may only connect every few minutes, so commands wait in `TrackerCommands`
   and go out the next time the tracker says anything.
+- **Race mode.** While a tracker run is waiting on it (Pending or Active),
+  the tracker is told to report every 5 seconds and not to sleep when it's
+  still; once no run is (finished across the line, ended or cancelled in the
+  app) it's put back to reporting every 5 minutes and sleeping. The server
+  works this out from the runs themselves, whenever one starts or ends and on
+  every message from the tracker, so however a run ends the tracker follows.
+  A mode change that isn't acknowledged within a minute is sent again the next
+  time the tracker says anything, up to 5 times, then marked failed.
+  `GET /api/trackers/mine` reports it as `raceMode`: Off, Starting, On,
+  Stopping or Failed.
+  - A sleeping tracker only takes commands when it next checks in, so set the
+    run up early enough for that (how often depends on its configuration).
 - **Tracker runs.** A run is created with `trackingSource: "Tracker"` (needs a
   linked tracker). Its fixes go through `TrackerRuns`, which does on the server
   what the phone does in `useEventHost`: projects each fix onto the course
@@ -53,6 +65,13 @@ GL30MG) reports their position, and RunScope treats it like the phone would.
   templates in `TrackerOptions` follow the published GL300-family protocol and
   can be changed in configuration (`Trackers:Commands:*`) without a rebuild.
   Also check where the GL30MG puts battery percentage in its reports.
+  - Race mode is the least certain: `AT+GTFRI` (fixed time reports every
+    `{interval}` seconds) and `AT+GTNMD` (non-movement detection, i.e. sleeping
+    when still) are GL300 commands, and the GL30MG may use different ones or
+    different fields for the same thing. `Trackers:Commands:RaceMode` and
+    `Trackers:Commands:Normal` each take a list of commands, which replaces the
+    defaults; `Trackers:RaceReportIntervalSeconds` and
+    `Trackers:NormalReportIntervalSeconds` fill in `{interval}`.
 - **Test with a real device.** The parser finds fixes by their shape (accuracy,
   speed, heading, altitude, longitude, latitude, 14-digit UTC time), which is
   common to Queclink models, but a real GL30MG capture should be added as a test.
@@ -69,11 +88,9 @@ GL30MG) reports their position, and RunScope treats it like the phone would.
 
 ## Still to build
 
-1. **Race mode.** Starting a tracker run queues commands for frequent reports
-   and no sleeping; ending it puts the tracker back into power saving.
-2. **App.** Choose Phone or Tracker when starting a run (the phone's GPS is
+1. **App.** Choose Phone or Tracker when starting a run (the phone's GPS is
    ignored for tracker runs). The host screen shows the tracker's status
-   (race mode confirmed, last fix, battery) instead of the phone's GPS.
+   (race mode from `raceMode`, last fix, battery) instead of the phone's GPS.
 
 ## Testing without hardware
 
@@ -81,4 +98,6 @@ GL30MG) reports their position, and RunScope treats it like the phone would.
 TCP in the @Track format and acknowledges commands only with its password,
 like the real thing. `node tools/tracker-sim/sim.cjs <imei> <password>` runs one
 against a local API; it also works as a module for scripted tests (its
-`report(fixes, { prefix: '+BUFF' })` sends held-back fixes).
+`report(fixes, { prefix: '+BUFF' })` sends held-back fixes, and with
+`deaf = true` it takes commands without acknowledging them, like a tracker
+out of signal).

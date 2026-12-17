@@ -10,6 +10,8 @@ public enum TrackerLinkStatus
 public enum TrackerCommandKind
 {
     Verify,    // harmless command that proves the password is right
+    RaceMode,  // report every few seconds and don't sleep: a run is waiting on it
+    Normal,    // back to reporting now and then, sleeping in between
 }
 
 public enum TrackerCommandStatus
@@ -18,6 +20,7 @@ public enum TrackerCommandStatus
     Sent,
     Acked,
     Cancelled,
+    Failed,    // sent again and again and never acknowledged
 }
 
 // A GPS tracker (e.g. a Queclink GL30MG) linked to a runner's account, so it
@@ -78,6 +81,10 @@ public class TrackerCommand
 
     // Four hex digits the tracker echoes back in its acknowledgement
     public string SerialNumber { get; set; } = string.Empty;
+
+    // How many times it's been sent: race mode commands are sent again
+    // until they're acknowledged, up to a limit
+    public int Attempts { get; set; }
 
     public DateTime CreatedAt { get; set; }
 

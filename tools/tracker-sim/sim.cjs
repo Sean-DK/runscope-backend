@@ -8,7 +8,8 @@ const imeiFor = (n) => luhn(('86012345' + String(n).padStart(6, '0')).slice(0, 1
 
 class Tracker {
   constructor(imei, password, { pv = 'C30100', port = 5004 } = {}) {
-    Object.assign(this, { imei, password, pv, port, count: 0, received: [], acked: [] })
+    // deaf: takes commands without acknowledging them, like one out of signal
+    Object.assign(this, { imei, password, pv, port, count: 0, received: [], acked: [], deaf: false })
   }
   connect() {
     return new Promise((res, rej) => {
@@ -29,7 +30,7 @@ class Tracker {
     const cmd = m.match(/^AT\+(GT\w+)=([^,]*),(.*),(\w{4})\$$/)
     if (!cmd) return
     const [, type, pwd, rest, serial] = cmd
-    if (pwd !== this.password) return            // wrong password: silently ignored
+    if (pwd !== this.password || this.deaf) return   // wrong password: silently ignored
     this.acked.push(type)
     const sub = type === 'GTRTO' ? `${rest.split(',')[0] === '1' ? 'RTL' : rest.split(',')[0]},` : ''
     this.send(`+ACK:${type},${this.pv},${this.imei},,${sub}${serial},${ts(new Date())},${this.next()}$`)

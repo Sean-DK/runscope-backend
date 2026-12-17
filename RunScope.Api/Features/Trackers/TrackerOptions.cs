@@ -22,6 +22,17 @@ public class TrackerOptions
     // drop them from its buffer
     public bool AcknowledgeReports { get; set; } = true;
 
+    // How often a tracker in race mode reports, and how often it goes back
+    // to once the run's over
+    public int RaceReportIntervalSeconds { get; set; } = 5;
+    public int NormalReportIntervalSeconds { get; set; } = 300;
+
+    // A race mode command that hasn't been acknowledged this long after it
+    // went out is sent again, the next time the tracker says anything, up to
+    // MaxCommandAttempts times in all
+    public int CommandResendSeconds { get; set; } = 60;
+    public int MaxCommandAttempts { get; set; } = 5;
+
     public TrackerCommandTemplates Commands { get; set; } = new();
 }
 
@@ -34,4 +45,30 @@ public class TrackerCommandTemplates
     // Asks for the current position: does nothing lasting, and the tracker
     // ignores it if the password is wrong, which is what makes it a test
     public string Verify { get; set; } = "AT+GTRTO={password},1,,,,,,{serial}$";
+
+    // Sent when a tracker run is set up, and while one is waiting on the
+    // tracker. {interval} is RaceReportIntervalSeconds. Unset uses the defaults
+    // below (configured lists replace them rather than adding to them).
+    public string[]? RaceMode { get; set; }
+
+    // Sent once no run is waiting on it any more. {interval} is NormalReportIntervalSeconds.
+    public string[]? Normal { get; set; }
+
+    // GTFRI: fixed time reports (mode 1) every {interval} seconds.
+    // GTNMD: non-movement detection, which lets the tracker sleep when still;
+    // off for a race, so standing on the start line doesn't put it to sleep.
+    public static readonly string[] DefaultRaceMode =
+    [
+        "AT+GTFRI={password},1,1,,0,0000,0000,,{interval},1000,1000,,0,0,,,,,{serial}$",
+        "AT+GTNMD={password},0,,,,,,,,{serial}$",
+    ];
+
+    public static readonly string[] DefaultNormal =
+    [
+        "AT+GTFRI={password},1,1,,0,0000,0000,,{interval},1000,1000,,0,0,,,,,{serial}$",
+        "AT+GTNMD={password},E,2,3,2,300,300,,,{serial}$",
+    ];
+
+    public IReadOnlyList<string> RaceModeOrDefault => RaceMode is { Length: > 0 } r ? r : DefaultRaceMode;
+    public IReadOnlyList<string> NormalOrDefault => Normal is { Length: > 0 } n ? n : DefaultNormal;
 }

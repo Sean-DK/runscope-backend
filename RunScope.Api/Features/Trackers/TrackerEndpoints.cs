@@ -33,7 +33,8 @@ public static class TrackerEndpoints
                 verify!.Status = TrackerCommandStatus.Cancelled;
                 await db.SaveChangesAsync();
             }
-            return Results.Ok(new { tracker = ToDto(tracker, verify, connections) });
+            var raceMode = await TrackerService.RaceModeAsync(db, tracker.Id);
+            return Results.Ok(new { tracker = ToDto(tracker, verify, connections, raceMode) });
         });
 
         // POST /api/trackers — link a tracker by its IMEI and command password.
@@ -176,7 +177,7 @@ public static class TrackerEndpoints
             ? "Tracker passwords can't contain spaces, commas or $."
         : null;
 
-    private static object ToDto(Tracker t, TrackerCommand? verify, TrackerConnections connections) => new
+    private static object ToDto(Tracker t, TrackerCommand? verify, TrackerConnections connections, string raceMode = "Off") => new
     {
         id = t.Id,
         imei = t.Imei,
@@ -189,6 +190,8 @@ public static class TrackerEndpoints
         lastPosition = t.LastLongitude is { } lng && t.LastLatitude is { } lat ? new[] { lng, lat } : null,
         batteryPercent = t.BatteryPercent,
         linkedAt = EventEndpoints.FormatUtc(t.LinkedAt),
+        // Off, Starting, On, Stopping or Failed
+        raceMode,
     };
 }
 
