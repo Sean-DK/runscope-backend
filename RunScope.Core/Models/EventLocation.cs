@@ -16,6 +16,9 @@ public class EventLocation
 
     public double? AveragePaceSecondsPerMile { get; set; }
 
+    // A tracker's own GPS speed at this point; phones don't send one
+    public double? SpeedMetersPerSecond { get; set; }
+
     public DateTime Timestamp { get; set; }
 
     public Event Event { get; set; } = null!;

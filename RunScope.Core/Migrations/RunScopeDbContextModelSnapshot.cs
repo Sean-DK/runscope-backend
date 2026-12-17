@@ -136,6 +136,9 @@ namespace RunScope.Core.Migrations
                     b.Property<double>("Longitude")
                         .HasColumnType("float");
 
+                    b.Property<double?>("SpeedMetersPerSecond")
+                        .HasColumnType("float");
+
                     b.Property<DateTime>("Timestamp")
                         .HasColumnType("datetime2");
 

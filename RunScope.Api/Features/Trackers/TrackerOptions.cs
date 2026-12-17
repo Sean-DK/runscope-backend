@@ -33,6 +33,19 @@ public class TrackerOptions
     public int CommandResendSeconds { get; set; } = 60;
     public int MaxCommandAttempts { get; set; } = 5;
 
+    // A tracker run starts when the runner takes off from near the start line
+    // faster than this, and finishes when they've covered the course and
+    // dropped below it. Front runners wait right on the line, so it can't
+    // start on reaching the line the way a phone run does.
+    public double MovingSpeedMph { get; set; } = 6;
+
+    // How near the start line "taking off" has to begin
+    public double StartZoneMeters { get; set; } = 100;
+
+    // How far along the course they have to keep going, above that speed,
+    // before it counts: a stride or two before the gun shouldn't start the run
+    public double StartConfirmMeters { get; set; } = 150;
+
     public TrackerCommandTemplates Commands { get; set; } = new();
 }
 

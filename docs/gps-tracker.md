@@ -24,7 +24,7 @@ GL30MG) reports their position, and RunScope treats it like the phone would.
   and go out the next time the tracker says anything.
 - **Race mode.** While a tracker run is waiting on it (Pending or Active),
   the tracker is told to report every 5 seconds and not to sleep when it's
-  still; once no run is (finished across the line, ended or cancelled in the
+  still; once no run is (finished, ended or cancelled in the
   app) it's put back to reporting every 5 minutes and sleeping. The server
   works this out from the runs themselves, whenever one starts or ends and on
   every message from the tracker, so however a run ends the tracker follows.
@@ -38,25 +38,48 @@ GL30MG) reports their position, and RunScope treats it like the phone would.
   linked tracker). Its fixes go through `TrackerRuns`, which does on the server
   what the phone does in `useEventHost`: projects each fix onto the course
   (`RouteGeometry`, a port of the app's `routeGeometry.ts`), keeps distance from
-  going backwards, works out current pace over the last mile and average pace
-  since the start, and starts and finishes the run at the 10 m lines (the
-  finish only once 98% of the course is covered). The results are stored as
-  ordinary `EventLocations` and broadcast as `LocationUpdate` / `StatusUpdate`,
-  so spectators, splits, replay and records work unchanged. The phone's own
-  location posts are ignored for these runs.
-  - Fixes are a few seconds apart, enough to step right over a 10 m circle, so
-    the stretch between two fixes is checked and the crossing time is
-    interpolated rather than taken from whichever fix landed inside.
+  going backwards, and works out current pace over the last mile and average
+  pace since the start. The results are stored as ordinary `EventLocations`
+  (with the tracker's own GPS speed in `SpeedMetersPerSecond`) and broadcast as
+  `LocationUpdate` / `StatusUpdate`, so spectators, splits, replay and records
+  work unchanged. The phone's own location posts are ignored for these runs.
+- **Starting and finishing on speed.** Phone runs start and finish at 10 m
+  geofences around the lines. Tracker runs don't: someone racing with a tracker
+  is likely near the front, standing on the line waiting for the gun, so a
+  geofence would start them early. Instead:
+  - **Start.** A takeoff is the first fix faster than `MovingSpeedMph` (6 mph)
+    within `StartZoneMeters` (100 m) of the start line. Speed is the tracker's
+    own, or distance over time from the previous fix when it doesn't send one.
+    The start is confirmed once the runner has gone `StartConfirmMeters` (150 m)
+    further along the course without dropping to 6 mph or below (a slow fix
+    throws the takeoff away), so strides and shuffling on the line don't count.
+    That takes ~30 s, so the start time is then dated back: from the pace
+    between takeoff and confirmation, and the last fix where they were still
+    standing, the server estimates when they actually left, and the points so
+    far are measured again from there. Spectators get `LocationsBackfilled`.
+  - **Finish.** Once 98% of the course is covered and a fix is slower than
+    6 mph, the run finishes. A water station before then doesn't end it. The
+    finish time is when the track reached the end of the course (interpolated
+    between fixes) or, if it never quite did, halfway between the last fast fix
+    and the slow one. Fixes after that are dropped.
+  - Caveats: a warm-up stride faster than 6 mph for 150 m+ along the course
+    near the start would start the run (Cancel and set it up again), and
+    slowing below 6 mph after 98% of the course (a walk near the end of a
+    marathon) would finish it. Starting it by hand from the app works the same
+    as for a phone run.
+  - Fixes are a few seconds apart, so a finish between two fixes is
+    interpolated rather than taken from whichever fix came after.
   - Buffered `+BUFF` fixes, sent once signal is back, are slotted into place
-    and the run is worked out again from the earliest one, including a start
-    line crossed while the tracker had no signal. Spectators get
-    `LocationsBackfilled` and fetch the track again.
+    and the run is worked out again from the earliest one, including a takeoff
+    while the tracker had no signal. Spectators get `LocationsBackfilled` and
+    fetch the track again.
   - Fixes from before the run was set up, after the finish, with no accuracy
     (HDOP 0: the tracker repeating its last known position) or stamped more
     than 2 minutes in the future are ignored.
-  - Like the phone, a tracker run starts when the tracker first comes within
-    10 m of the start line, so a runner waiting right on the line starts early.
-    Starting it by hand from the app works the same as for a phone run.
+- **App.** When a tracker is linked, starting a run (or joining a group race)
+  asks whether it's tracked by the phone or the tracker. For a tracker run the
+  phone's GPS stays off, and the host screen shows the tracker instead: race
+  mode, when it was last seen, its last fix and battery, polled every 5 s.
 
 ## Before it can go live
 
@@ -85,12 +108,6 @@ GL30MG) reports their position, and RunScope treats it like the phone would.
    (`AT+GTSRI`). Long-connection mode keeps commands near-instant; short
    connections save battery but commands wait for the next check-in.
 3. Change the default command password. It's what proves the tracker is yours.
-
-## Still to build
-
-1. **App.** Choose Phone or Tracker when starting a run (the phone's GPS is
-   ignored for tracker runs). The host screen shows the tracker's status
-   (race mode from `raceMode`, last fix, battery) instead of the phone's GPS.
 
 ## Testing without hardware
 
