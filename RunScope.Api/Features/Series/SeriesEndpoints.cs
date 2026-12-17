@@ -26,6 +26,8 @@ public static class SeriesEndpoints
                 {
                     s.Id,
                     s.Name,
+                    s.Type,
+                    s.CustomDistanceMeters,
                     s.CreatedAt,
                     Runs = s.Runs
                         .Where(r => RunSplitStore.DoneStatuses.Contains(r.Status))
@@ -39,6 +41,8 @@ public static class SeriesEndpoints
                 {
                     id = s.Id,
                     name = s.Name,
+                    type = s.Type.ToString(),
+                    customDistanceMeters = s.CustomDistanceMeters,
                     runCount = s.Runs.Count,
                     bestSeconds = s.Runs.Select(FinishSeconds).Where(t => t is not null).Min(),
                     lastRunAt = FormatUtc(s.Runs.Select(r => (DateTime?)(r.StartedAt ?? r.CreatedAt)).Max()),
@@ -46,7 +50,7 @@ public static class SeriesEndpoints
                     sortKey = s.Runs.Select(r => (DateTime?)(r.StartedAt ?? r.CreatedAt)).Max() ?? s.CreatedAt,
                 })
                 .OrderByDescending(s => s.sortKey)
-                .Select(s => new { s.id, s.name, s.runCount, s.bestSeconds, s.lastRunAt, s.totalDistanceMeters }));
+                .Select(s => new { s.id, s.name, s.type, s.customDistanceMeters, s.runCount, s.bestSeconds, s.lastRunAt, s.totalDistanceMeters }));
         });
 
         // GET /api/series/{id} — every run of one event, newest first
@@ -70,6 +74,8 @@ public static class SeriesEndpoints
             {
                 id = series.Id,
                 name = series.Name,
+                type = series.Type.ToString(),
+                customDistanceMeters = series.CustomDistanceMeters,
                 bestSeconds = runs.Select(r => FinishSeconds(ToRow(r))).Where(t => t is not null).Min(),
                 fastestSplit = new
                 {
@@ -94,7 +100,7 @@ public static class SeriesEndpoints
         });
 
         // POST /api/series — a new, empty event (e.g. to add past runs to)
-        group.MapPost("/", async ([FromBody] SeriesNameRequest request, HttpContext ctx, RunScopeDbContext db) =>
+        group.MapPost("/", async ([FromBody] SeriesRequest request, HttpContext ctx, RunScopeDbContext db) =>
         {
             var userId = GetUserId(ctx);
             if (userId is null) return Results.Unauthorized();
@@ -102,30 +108,42 @@ public static class SeriesEndpoints
             var name = CleanName(request.Name);
             if (name is null) return Results.BadRequest("Give the event a name.");
 
-            var series = await ResolveSeriesAsync(db, userId.Value, null, name, name);
+            var (series, error) = await ResolveSeriesAsync(db, userId.Value, null,
+                new NewSeries(name, request.Type, request.CustomDistanceMeters), null);
+            if (error is not null) return Results.BadRequest(error);
             await db.SaveChangesAsync();
-            return Results.Ok(new { id = series!.Id, name = series.Name });
+            return Results.Ok(ToSummary(series!));
         });
 
-        // PATCH /api/series/{id} — rename
-        group.MapPatch("/{id:guid}", async (Guid id, [FromBody] SeriesNameRequest request, HttpContext ctx, RunScopeDbContext db) =>
+        // PATCH /api/series/{id} — rename, or change what type of event it is
+        group.MapPatch("/{id:guid}", async (Guid id, [FromBody] SeriesRequest request, HttpContext ctx, RunScopeDbContext db) =>
         {
             var userId = GetUserId(ctx);
             if (userId is null) return Results.Unauthorized();
-
-            var name = CleanName(request.Name);
-            if (name is null) return Results.BadRequest("Give the event a name.");
 
             var series = await db.EventSeries.FirstOrDefaultAsync(s => s.Id == id && s.UserId == userId);
             if (series is null) return Results.NotFound();
 
-            if (await db.EventSeries.AnyAsync(s => s.UserId == userId && s.Id != id && s.Name == name))
-                return Results.Conflict("You already have an event with that name. Move its runs here instead.");
+            if (request.Name is not null)
+            {
+                var name = CleanName(request.Name);
+                if (name is null) return Results.BadRequest("Give the event a name.");
+                if (await db.EventSeries.AnyAsync(s => s.UserId == userId && s.Id != id && s.Name == name))
+                    return Results.Conflict("You already have an event with that name. Move its runs here instead.");
+                series.Name = name;
+            }
 
-            series.Name = name;
+            if (request.Type is { } type)
+            {
+                var error = TypeError(type, request.CustomDistanceMeters);
+                if (error is not null) return Results.BadRequest(error);
+                series.Type = type;
+                series.CustomDistanceMeters = type == EventType.Custom ? request.CustomDistanceMeters : null;
+            }
+
             series.UpdatedAt = DateTime.UtcNow;
             await db.SaveChangesAsync();
-            return Results.Ok(new { id = series.Id, name = series.Name });
+            return Results.Ok(ToSummary(series));
         });
 
         // DELETE /api/series/{id} — soft-deletes the event and every run in it
@@ -313,7 +331,9 @@ public static class SeriesEndpoints
             if (request.SeriesId is null && CleanName(request.NewSeriesName) is null)
                 return Results.BadRequest("Pick an event or name a new one.");
 
-            var series = await ResolveSeriesAsync(db, userId.Value, request.SeriesId, request.NewSeriesName, null);
+            var (series, error) = await ResolveSeriesAsync(db, userId.Value, request.SeriesId,
+                new NewSeries(request.NewSeriesName, request.NewSeriesType, request.NewSeriesCustomDistanceMeters), null);
+            if (error is not null) return Results.BadRequest(error);
             if (series is null) return Results.NotFound("Event not found.");
 
             var oldSeriesId = ev.SeriesId;
@@ -340,28 +360,58 @@ public static class SeriesEndpoints
 
     // The event a run goes under: one of theirs by id, or by name - reusing an
     // event they already have with that name rather than making a duplicate.
+    // A brand new event needs a type. With nothing asked for, the run goes
+    // under `fallbackName` (e.g. the route), as Training if that's new too.
     // New events are added to the context; the caller saves.
-    internal static async Task<EventSeries?> ResolveSeriesAsync(
-        RunScopeDbContext db, Guid userId, Guid? seriesId, string? newName, string? fallbackName)
+    // Returns an error message for a bad request; a null series alone means not found.
+    internal static async Task<(EventSeries? Series, string? Error)> ResolveSeriesAsync(
+        RunScopeDbContext db, Guid userId, Guid? seriesId, NewSeries? asked, string? fallbackName)
     {
         if (seriesId is { } sid)
-            return await db.EventSeries.FirstOrDefaultAsync(s => s.Id == sid && s.UserId == userId);
+            return (await db.EventSeries.FirstOrDefaultAsync(s => s.Id == sid && s.UserId == userId), null);
 
-        var name = CleanName(newName) ?? CleanName(fallbackName) ?? "My event";
+        var askedName = CleanName(asked?.Name);
+        var name = askedName ?? CleanName(fallbackName) ?? "My event";
         var existing = await db.EventSeries.FirstOrDefaultAsync(s => s.UserId == userId && s.Name == name);
-        if (existing is not null) return existing;
+        if (existing is not null) return (existing, null);
+
+        EventType type;
+        if (askedName is not null)
+        {
+            if (asked!.Type is null) return (null, "Pick what type of event this is.");
+            type = asked.Type.Value;
+            var error = TypeError(type, asked.CustomDistanceMeters);
+            if (error is not null) return (null, error);
+        }
+        else type = EventType.Training;
 
         var series = new EventSeries
         {
             Id = Guid.NewGuid(),
             UserId = userId,
             Name = name,
+            Type = type,
+            CustomDistanceMeters = type == EventType.Custom ? asked?.CustomDistanceMeters : null,
             CreatedAt = DateTime.UtcNow,
             UpdatedAt = DateTime.UtcNow,
         };
         db.EventSeries.Add(series);
-        return series;
+        return (series, null);
     }
+
+    // A Custom event needs its distance, so it can be matched with similar ones
+    private static string? TypeError(EventType type, double? customDistance) =>
+        type == EventType.Custom && customDistance is not (>= 100 and <= 1_000_000)
+            ? "Enter the race distance for a custom event."
+            : null;
+
+    private static object ToSummary(EventSeries s) => new
+    {
+        id = s.Id,
+        name = s.Name,
+        type = s.Type.ToString(),
+        customDistanceMeters = s.CustomDistanceMeters,
+    };
 
     private static string? CleanName(string? name)
     {
@@ -388,9 +438,12 @@ public static class SeriesEndpoints
         r is { StartedAt: { } s, FinishedAt: { } f } ? (int)Math.Round((f - s).TotalSeconds) : null;
 }
 
-public record SeriesNameRequest(string? Name);
+public record MoveRunRequest(Guid? SeriesId, string? NewSeriesName, EventType? NewSeriesType = null, double? NewSeriesCustomDistanceMeters = null);
 
-public record MoveRunRequest(Guid? SeriesId, string? NewSeriesName);
+public record SeriesRequest(string? Name, EventType? Type, double? CustomDistanceMeters);
+
+// A new event asked for by name when starting, joining or moving a run
+public record NewSeries(string? Name, EventType? Type, double? CustomDistanceMeters);
 
 public record SplitFlagRequest(double StartMeters, double EndMeters);
 

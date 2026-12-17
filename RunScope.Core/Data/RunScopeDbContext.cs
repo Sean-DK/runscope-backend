@@ -95,6 +95,8 @@ public class RunScopeDbContext(DbContextOptions<RunScopeDbContext> options)
             e.HasKey(s => s.Id);
             e.Property(s => s.Id).ValueGeneratedOnAdd();
             e.Property(s => s.Name).HasMaxLength(120);
+            e.Property(s => s.Type).HasConversion<string>().HasMaxLength(16).HasDefaultValue(EventType.Training);
+            e.HasIndex(s => new { s.UserId, s.Type });
             e.HasIndex(s => new { s.UserId, s.Name });
             e.HasQueryFilter(s => s.DeletedAt == null);
             e.HasOne(s => s.User)

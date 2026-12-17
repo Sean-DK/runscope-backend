@@ -144,6 +144,9 @@ namespace RunScope.Core.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<double?>("CustomDistanceMeters")
+                        .HasColumnType("float");
+
                     b.Property<DateTime?>("DeletedAt")
                         .HasColumnType("datetime2");
 
@@ -151,6 +154,13 @@ namespace RunScope.Core.Migrations
                         .IsRequired()
                         .HasMaxLength(120)
                         .HasColumnType("nvarchar(120)");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)")
+                        .HasDefaultValue("Training");
 
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("datetime2");
@@ -161,6 +171,8 @@ namespace RunScope.Core.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("UserId", "Name");
+
+                    b.HasIndex("UserId", "Type");
 
                     b.ToTable("EventSeries");
                 });

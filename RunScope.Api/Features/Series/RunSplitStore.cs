@@ -144,13 +144,32 @@ public static class RunSplitStore
         foreach (var ev in missing) await SaveTrackedAsync(db, ev);
     }
 
-    // The fastest full split in any earlier run of the same event, in each unit.
-    // Null when there's no earlier run to beat - a first run has no golds.
+    // How close a Custom event's distance has to be to another's to compare them
+    public const double CustomDistanceTolerance = 0.01;
+
+    // The fastest full split in any earlier run of the same type of event
+    // (every half marathon, say), in each unit. Null when there's nothing to
+    // beat - the first run of a type has no golds, and Training never does.
     public static async Task<(double? Mile, double? Kilometer)> RecordsBeforeAsync(RunScopeDbContext db, Event ev)
     {
+        var series = await db.EventSeries
+            .Where(s => s.Id == ev.SeriesId)
+            .Select(s => new { s.UserId, s.Type, s.CustomDistanceMeters })
+            .FirstOrDefaultAsync();
+        if (series is null || series.Type == EventType.Training) return (null, null);
+
+        var sameType = db.EventSeries.Where(s => s.UserId == series.UserId && s.Type == series.Type);
+        if (series.Type == EventType.Custom)
+        {
+            var d = series.CustomDistanceMeters ?? 0;
+            var (lo, hi) = (d * (1 - CustomDistanceTolerance), d * (1 + CustomDistanceTolerance));
+            sameType = sameType.Where(s => s.CustomDistanceMeters >= lo && s.CustomDistanceMeters <= hi);
+        }
+        var seriesIds = sameType.Select(s => s.Id);
+
         var runDate = ev.StartedAt ?? ev.CreatedAt;
         var priorIds = await db.Events
-            .Where(e => e.SeriesId == ev.SeriesId && e.Id != ev.Id && e.StartedAt != null &&
+            .Where(e => seriesIds.Contains(e.SeriesId) && e.Id != ev.Id && e.StartedAt != null &&
                         e.StartedAt < runDate && DoneStatuses.Contains(e.Status))
             .Select(e => e.Id)
             .ToListAsync();

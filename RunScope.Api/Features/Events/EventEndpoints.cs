@@ -35,7 +35,9 @@ public static class EventEndpoints
             if (route is null) return Results.NotFound("Route not found.");
 
             // Every run belongs to an event; without one it's named after the route
-            var series = await SeriesEndpoints.ResolveSeriesAsync(db, userId.Value, request.SeriesId, request.NewSeriesName, route.Name);
+            var (series, seriesError) = await SeriesEndpoints.ResolveSeriesAsync(db, userId.Value, request.SeriesId,
+                new NewSeries(request.NewSeriesName, request.NewSeriesType, request.NewSeriesCustomDistanceMeters), route.Name);
+            if (seriesError is not null) return Results.BadRequest(seriesError);
             if (series is null) return Results.NotFound("Event not found.");
 
             var ev = new Event
@@ -445,7 +447,9 @@ public record CreateEventRequest(
     bool? OpenToGroup,
     PaceStrategy? PaceStrategy = null,
     Guid? SeriesId = null,          // an existing event of theirs...
-    string? NewSeriesName = null);  // ...or a new one
+    string? NewSeriesName = null,   // ...or a new one, of this type
+    EventType? NewSeriesType = null,
+    double? NewSeriesCustomDistanceMeters = null);
 public record UpdateStatusRequest(
     EventStatus Status,
     DateTime? StartedAt,

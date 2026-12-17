@@ -107,8 +107,11 @@ public static class GroupEndpoints
 
             // The joiner files this run under one of their own events - by
             // default one named like the host's (e.g. their own "Akron Marathon")
-            var series = await SeriesEndpoints.ResolveSeriesAsync(
-                db, userId.Value, request.SeriesId, request.NewSeriesName, target.Series?.Name ?? route.Name);
+            var (series, seriesError) = await SeriesEndpoints.ResolveSeriesAsync(
+                db, userId.Value, request.SeriesId,
+                new NewSeries(request.NewSeriesName, request.NewSeriesType, request.NewSeriesCustomDistanceMeters),
+                target.Series?.Name ?? route.Name);
+            if (seriesError is not null) return Results.BadRequest(seriesError);
             if (series is null) return Results.NotFound("Event not found.");
 
             var ev = new Event
@@ -178,4 +181,6 @@ public record JoinGroupRequest(
     Guid? RouteId,
     PaceStrategy? PaceStrategy = null,
     Guid? SeriesId = null,
-    string? NewSeriesName = null);
+    string? NewSeriesName = null,
+    EventType? NewSeriesType = null,
+    double? NewSeriesCustomDistanceMeters = null);
