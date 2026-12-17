@@ -95,7 +95,12 @@ public class RunScopeDbContext(DbContextOptions<RunScopeDbContext> options)
             e.HasKey(s => s.Id);
             e.Property(s => s.Id).ValueGeneratedOnAdd();
             e.Property(s => s.Name).HasMaxLength(120);
-            e.Property(s => s.Type).HasConversion<string>().HasMaxLength(16).HasDefaultValue(EventType.Training);
+            // The column defaults to Training so rows from before types existed get
+            // one, but the app always says which type it means: without
+            // ValueGeneratedNever, EF would take OneMile (the enum's zero) as
+            // "not set" and let the database turn it into Training
+            e.Property(s => s.Type).HasConversion<string>().HasMaxLength(16)
+                .HasDefaultValue(EventType.Training).ValueGeneratedNever();
             e.HasIndex(s => new { s.UserId, s.Type });
             e.HasIndex(s => new { s.UserId, s.Name });
             e.HasQueryFilter(s => s.DeletedAt == null);
