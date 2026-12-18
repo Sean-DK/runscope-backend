@@ -287,7 +287,8 @@ public static class EventEndpoints
             return Results.Ok(new { status = ev.Status.ToString() });
         }).RequireAuthorization();
 
-        // POST /api/events/{id}/locations — push location update (racer only)
+        // POST /api/events/{id}/locations — push one location update (racer only).
+        // Kept for app builds that send points one at a time.
         group.MapPost("/{id:guid}/locations", async (
             Guid id,
             [FromBody] PushLocationRequest request,
@@ -301,53 +302,34 @@ public static class EventEndpoints
             if (request.Coordinates is not { Length: 2 })
                 return Results.BadRequest("Coordinates must be [lng, lat].");
 
-            var ev = await db.Events
-                .FirstOrDefaultAsync(e =>
-                    e.Id == id &&
-                    e.UserId == userId &&
-                    (e.Status == EventStatus.Pending || e.Status == EventStatus.Active));
-
+            var ev = await db.Events.FirstOrDefaultAsync(e => e.Id == id && e.UserId == userId);
             if (ev is null) return Results.NotFound();
 
-            var mostRecentLocation = await db.EventLocations
-                .Where(l => l.EventId == id)
-                .OrderByDescending(l => l.Timestamp)
-                .FirstOrDefaultAsync();
-
-            if (mostRecentLocation is not null && request.Timestamp <= mostRecentLocation.Timestamp)
-            {
-                return Results.Ok();
-            }
-
-            var location = new EventLocation
-            {
-                Id = Guid.NewGuid(),
-                EventId = id,
-                Longitude = request.Coordinates[0],
-                Latitude = request.Coordinates[1],
-                DistanceFromStart = request.DistanceFromStart,
-                CurrentPaceSecondsPerMile = request.CurrentPaceSecondsPerMile,
-                AveragePaceSecondsPerMile = request.AveragePaceSecondsPerMile,
-                Timestamp = request.Timestamp,
-            };
-
-            db.EventLocations.Add(location);
-            await db.SaveChangesAsync();
-
-            // Broadcast to spectators via SignalR
-            await hub.Clients
-                .Groups(SpectatorGroups.For(ev))
-                .SendAsync("LocationUpdate", new
-                {
-                    eventId = ev.Id,
-                    coordinates = request.Coordinates,
-                    timestamp = FormatUtc(location.Timestamp),
-                    distanceFromStart = request.DistanceFromStart,
-                    currentPaceSecondsPerMile = request.CurrentPaceSecondsPerMile,
-                    averagePaceSecondsPerMile = request.AveragePaceSecondsPerMile,
-                });
-
+            await LocationIngest.SaveAsync(db, hub, ev, [request]);
             return Results.Ok();
+        }).RequireAuthorization();
+
+        // POST /api/events/{id}/locations/batch — push several location updates
+        // at once, in any order (racer only). Points that arrive late, even after
+        // the finish, still land, so a stretch with no signal isn't lost.
+        group.MapPost("/{id:guid}/locations/batch", async (
+            Guid id,
+            [FromBody] PushLocationsRequest request,
+            HttpContext ctx,
+            RunScopeDbContext db,
+            IHubContext<SpectatorHub> hub) =>
+        {
+            var userId = GetUserId(ctx);
+            if (userId is null) return Results.Unauthorized();
+
+            if (request.Locations is null || request.Locations.Count > LocationIngest.MaxBatch)
+                return Results.BadRequest($"Send between 0 and {LocationIngest.MaxBatch} locations at a time.");
+
+            var ev = await db.Events.FirstOrDefaultAsync(e => e.Id == id && e.UserId == userId);
+            if (ev is null) return Results.NotFound();
+
+            var accepted = await LocationIngest.SaveAsync(db, hub, ev, request.Locations);
+            return Results.Ok(new { accepted, skipped = request.Locations.Count - accepted });
         }).RequireAuthorization();
     }
 
@@ -479,3 +461,4 @@ public record PushLocationRequest(
     double? CurrentPaceSecondsPerMile,
     double? AveragePaceSecondsPerMile,
     DateTime Timestamp);
+public record PushLocationsRequest(List<PushLocationRequest> Locations);
