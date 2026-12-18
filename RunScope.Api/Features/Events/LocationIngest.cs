@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.SignalR;
+﻿using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using RunScope.Api.Features.Series;
 using RunScope.Api.Hubs;
@@ -21,8 +21,19 @@ public static class LocationIngest
         RunScopeDbContext db,
         IHubContext<SpectatorHub> hub,
         Event ev,
-        IReadOnlyCollection<PushLocationRequest> requests)
+        IReadOnlyCollection<PushLocationRequest> requests,
+        ILogger? log = null)
     {
+        // How far behind the phone is: a backlog arriving shows up as old points
+        if (log is not null && requests.Count > 0)
+        {
+            var now = DateTime.UtcNow;
+            var ages = requests.Select(r => (now - r.Timestamp.ToUniversalTime()).TotalSeconds).ToList();
+            log.LogInformation(
+                "Locations for event {EventId} ({Status}): {Count} point(s), newest {NewestAge:F0}s old, oldest {OldestAge:F0}s old",
+                ev.Id, ev.Status, requests.Count, ages.Min(), ages.Max());
+        }
+
         var live = ev.Status is EventStatus.Pending or EventStatus.Active;
         var done = ev.Status is EventStatus.Finished or EventStatus.Ended;
         if (!live && !done) return 0;

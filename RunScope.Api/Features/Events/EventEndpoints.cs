@@ -298,7 +298,8 @@ public static class EventEndpoints
             [FromBody] PushLocationRequest request,
             HttpContext ctx,
             RunScopeDbContext db,
-            IHubContext<SpectatorHub> hub) =>
+            IHubContext<SpectatorHub> hub,
+            ILoggerFactory loggers) =>
         {
             var userId = GetUserId(ctx);
             if (userId is null) return Results.Unauthorized();
@@ -309,7 +310,7 @@ public static class EventEndpoints
             var ev = await db.Events.FirstOrDefaultAsync(e => e.Id == id && e.UserId == userId);
             if (ev is null) return Results.NotFound();
 
-            await LocationIngest.SaveAsync(db, hub, ev, [request]);
+            await LocationIngest.SaveAsync(db, hub, ev, [request], loggers.CreateLogger(nameof(LocationIngest)));
             return Results.Ok();
         }).RequireAuthorization();
 
@@ -321,7 +322,8 @@ public static class EventEndpoints
             [FromBody] PushLocationsRequest request,
             HttpContext ctx,
             RunScopeDbContext db,
-            IHubContext<SpectatorHub> hub) =>
+            IHubContext<SpectatorHub> hub,
+            ILoggerFactory loggers) =>
         {
             var userId = GetUserId(ctx);
             if (userId is null) return Results.Unauthorized();
@@ -332,7 +334,7 @@ public static class EventEndpoints
             var ev = await db.Events.FirstOrDefaultAsync(e => e.Id == id && e.UserId == userId);
             if (ev is null) return Results.NotFound();
 
-            var accepted = await LocationIngest.SaveAsync(db, hub, ev, request.Locations);
+            var accepted = await LocationIngest.SaveAsync(db, hub, ev, request.Locations, loggers.CreateLogger(nameof(LocationIngest)));
             return Results.Ok(new { accepted, skipped = request.Locations.Count - accepted });
         }).RequireAuthorization();
     }
