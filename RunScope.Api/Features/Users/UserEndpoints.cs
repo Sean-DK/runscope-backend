@@ -1,4 +1,5 @@
 ﻿using Microsoft.EntityFrameworkCore;
+using RunScope.Api.Features.Series;
 using RunScope.Core.Data;
 using RunScope.Core.Models;
 using System.Security.Claims;
@@ -44,6 +45,41 @@ public static class UserEndpoints
             await db.SaveChangesAsync();
 
             return Results.Ok(ToDto(user));
+        });
+
+        // GET /api/users/me/best-splits — the fastest full mile and kilometer split
+        // in any of the runner's runs of each standard distance (bad-data
+        // stretches left out). The app turns these into best possible times:
+        // the whole distance at gold pace, like a finished run's.
+        group.MapGet("/me/best-splits", async (HttpContext ctx, RunScopeDbContext db) =>
+        {
+            var userIdClaim = ctx.User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdClaim, out var userId))
+                return Results.Unauthorized();
+
+            var runs = await db.Events
+                .Where(e => e.UserId == userId && e.StartedAt != null &&
+                            RunSplitStore.DoneStatuses.Contains(e.Status) &&
+                            e.Series.Type != EventType.Custom && e.Series.Type != EventType.Training &&
+                            e.Series.Type != EventType.Relay)
+                .Select(e => new { e.Id, e.Series.Type })
+                .ToListAsync();
+
+            await RunSplitStore.EnsureAsync(db, runs.Select(r => r.Id));
+
+            var result = new List<object>();
+            foreach (var byType in runs.GroupBy(r => r.Type).OrderBy(g => g.Key))
+            {
+                var (mile, kilometer) = await RunSplitStore.FastestSplitsAsync(db, byType.Select(r => r.Id).ToList());
+                if (mile is null && kilometer is null) continue;
+                result.Add(new
+                {
+                    type = byType.Key.ToString(),
+                    mileSeconds = mile,
+                    kilometerSeconds = kilometer,
+                });
+            }
+            return Results.Ok(result);
         });
 
         // GET /api/users/me/prs — get all personal records for current user
