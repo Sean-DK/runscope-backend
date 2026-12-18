@@ -6,6 +6,7 @@ public enum RaceDistance
     FiveK,
     FiveMile,
     TenK,
+    TenMile,         // stored by name, so where it sits in the list doesn't matter
     HalfMarathon,
     Marathon,
 }
