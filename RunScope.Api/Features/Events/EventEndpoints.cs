@@ -75,6 +75,7 @@ public static class EventEndpoints
             if (userId is null) return Results.Unauthorized();
 
             var ev = await db.Events
+                .AsSplitQuery()
                 .Include(e => e.Series)
                 .Include(e => e.Route!)
                     .ThenInclude(r => r.Waypoints)
@@ -95,6 +96,7 @@ public static class EventEndpoints
         group.MapGet("/{id:guid}", async (Guid id, RunScopeDbContext db) =>
         {
             var ev = await db.Events
+                .AsSplitQuery()
                 .Include(e => e.Series)
                 .Include(e => e.Route!)
                     .ThenInclude(r => r.Waypoints)
@@ -158,6 +160,7 @@ public static class EventEndpoints
             var normalized = code.Trim().ToUpperInvariant();
 
             var ev = await db.Events
+                .AsSplitQuery()
                 .Include(e => e.Series)
                 .Include(e => e.Route!)
                     .ThenInclude(r => r.Waypoints)
@@ -195,6 +198,7 @@ public static class EventEndpoints
             if (userId is null) return Results.Unauthorized();
 
             var ev = await db.Events
+                .AsSplitQuery()
                 .Include(e => e.Series)
                 .Include(e => e.Route!)
                     .ThenInclude(r => r.Waypoints)

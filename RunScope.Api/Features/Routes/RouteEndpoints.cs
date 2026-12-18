@@ -13,20 +13,46 @@ public static class RouteEndpoints
     {
         var group = app.MapGroup("/api/routes").RequireAuthorization();
 
-        // GET /api/routes
+        // GET /api/routes — the runner's routes for lists and pickers: name,
+        // distance and waypoints (enough for a thumbnail). Each route's full
+        // road geometry can be hundreds of KB, so it's only sent by /{id}.
         group.MapGet("/", async (HttpContext ctx, RunScopeDbContext db) =>
         {
             var userId = GetUserId(ctx);
             if (userId is null) return Results.Unauthorized();
 
             var routes = await db.Routes
+                .AsNoTracking()
                 .Where(r => r.UserId == userId)
-                .Include(r => r.Waypoints)
-                .Include(r => r.Segments)
                 .OrderByDescending(r => r.UpdatedAt)
+                .Select(r => new
+                {
+                    r.Id,
+                    r.Name,
+                    r.TotalDistance,
+                    r.CreatedAt,
+                    r.UpdatedAt,
+                    Waypoints = r.Waypoints
+                        .OrderBy(w => w.Order)
+                        .Select(w => new { w.Id, w.Order, w.Longitude, w.Latitude })
+                        .ToList(),
+                })
                 .ToListAsync();
 
-            return Results.Ok(routes.Select(ToDto));
+            return Results.Ok(routes.Select(r => new
+            {
+                id = r.Id,
+                name = r.Name,
+                totalDistance = r.TotalDistance,
+                createdAt = FormatUtc(r.CreatedAt),
+                updatedAt = FormatUtc(r.UpdatedAt),
+                waypoints = r.Waypoints.Select(w => new
+                {
+                    id = w.Id,
+                    order = w.Order,
+                    coordinates = new[] { w.Longitude, w.Latitude },
+                }),
+            }));
         });
 
         // GET /api/routes/{id}
@@ -36,6 +62,8 @@ public static class RouteEndpoints
             if (userId is null) return Results.Unauthorized();
 
             var route = await db.Routes
+                .AsNoTracking()
+                .AsSplitQuery()
                 .Include(r => r.Waypoints)
                 .Include(r => r.Segments)
                 .FirstOrDefaultAsync(r => r.Id == id && r.UserId == userId);
@@ -47,6 +75,8 @@ public static class RouteEndpoints
         app.MapGet("/api/routes/shared/{id:guid}", async (Guid id, RunScopeDbContext db) =>
         {
             var route = await db.Routes
+                .AsNoTracking()
+                .AsSplitQuery()
                 .Include(r => r.Waypoints)
                 .Include(r => r.Segments)
                 .FirstOrDefaultAsync(r => r.Id == id);
@@ -195,6 +225,8 @@ public static class RouteEndpoints
             if (userId is null) return Results.Unauthorized();
 
             var source = await db.Routes
+                .AsNoTracking()
+                .AsSplitQuery()
                 .Include(r => r.Waypoints)
                 .Include(r => r.Segments)
                 .FirstOrDefaultAsync(r => r.Id == id);
